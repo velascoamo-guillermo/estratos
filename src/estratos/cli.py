@@ -67,6 +67,7 @@ def stats(
     try:
         c = store.counts(province=province)
         quality = store.quality_counts(province=province) if province is not None else {}
+        page_counts = store.page_counts(province=province) if province is not None else None
     finally:
         store.close()
     typer.echo(f"total: {c.total}")
@@ -86,6 +87,11 @@ def stats(
         typer.echo("text quality:")
         for label, n in sorted(quality.items(), key=lambda kv: (-kv[1], kv[0])):
             typer.echo(f"  {label}: {n}")
+    if page_counts is not None and page_counts.total:
+        typer.echo("pages:")
+        typer.echo(f"  total: {page_counts.total}")
+        typer.echo(f"  empty: {page_counts.empty}")
+        typer.echo(f"  failed: {page_counts.failed}")
 
 
 @app.command("fetch-pdfs")

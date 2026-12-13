@@ -42,7 +42,7 @@ def extract_pages(pdf_path: Path) -> list[PageText]:
         except Exception as exc:  # noqa: BLE001 - e.g. LimitReachedError on dense vector drawings
             failed += 1
             logger.warning("%s: page %d failed to extract: %s", pdf_path.name, n, exc)
-            pages.append(PageText(page=n, text=""))
+            pages.append(PageText(page=n, text="", failed=True))
     if failed == len(pdf_pages):
         raise UnreadablePdf(f"{pdf_path.name}: every page failed to extract")
     return pages

@@ -32,3 +32,4 @@ class Report:
 class PageText:
     page: int
     text: str
+    failed: bool = False

@@ -1,3 +1,4 @@
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
 
@@ -204,3 +205,47 @@ def test_removed_first_pdf_drops_text(store: Store) -> None:
     store.upsert_report(replace(R_TWO_PDFS, pdfs=(_PDF_A,)))
     assert not store.has_text("1/4", 0)
     assert store.pages("1/4") == []
+
+
+def test_failed_flag_roundtrips_and_page_counts(store: Store) -> None:
+    store.upsert_report(R1)
+    store.save_pages(
+        "1/1",
+        0,
+        [PageText(1, "texto"), PageText(2, "  "), PageText(3, "", failed=True)],
+        "good",
+    )
+    assert [p.failed for p in store.pages("1/1")] == [False, False, True]
+    counts = store.page_counts(province="Córdoba")
+    assert (counts.total, counts.empty, counts.failed) == (3, 1, 1)
+    other = store.page_counts(province="Sevilla")
+    assert (other.total, other.empty, other.failed) == (0, 0, 0)
+
+
+def test_failed_column_is_added_to_an_existing_database(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.executescript(
+        """
+        CREATE TABLE reports (handle TEXT PRIMARY KEY, aaa_id TEXT, title TEXT NOT NULL,
+            authors TEXT NOT NULL, abstract TEXT, province TEXT, municipality TEXT,
+            campaign_year INTEGER, issued_year INTEGER, licence TEXT, handle_url TEXT NOT NULL);
+        CREATE TABLE text_files (handle TEXT NOT NULL, file_index INTEGER NOT NULL,
+            quality TEXT NOT NULL, PRIMARY KEY (handle, file_index));
+        CREATE TABLE pages (handle TEXT NOT NULL, file_index INTEGER NOT NULL,
+            page INTEGER NOT NULL, text TEXT NOT NULL,
+            PRIMARY KEY (handle, file_index, page));
+        INSERT INTO reports VALUES ('1/1', NULL, 't', '[]', NULL, 'Córdoba', NULL, NULL, NULL,
+            NULL, 'u');
+        INSERT INTO text_files VALUES ('1/1', 0, 'good');
+        INSERT INTO pages VALUES ('1/1', 0, 1, 'viejo');
+        """
+    )
+    db.commit()
+    db.close()
+    for _ in range(2):  # idempotent
+        s = Store(path)
+        try:
+            assert s.pages("1/1") == [PageText(1, "viejo", failed=False)]
+        finally:
+            s.close()

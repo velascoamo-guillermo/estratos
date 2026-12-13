@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS pages (
     file_index INTEGER NOT NULL,
     page INTEGER NOT NULL,
     text TEXT NOT NULL,
+    failed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (handle, file_index, page),
     FOREIGN KEY (handle, file_index) REFERENCES text_files(handle, file_index)
         ON DELETE CASCADE
@@ -63,6 +64,13 @@ class Counts:
     licences: dict[str, int]
 
 
+@dataclass(frozen=True)
+class PageCounts:
+    total: int
+    empty: int  # blank text, extraction did not fail
+    failed: int
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,6 +78,7 @@ class Store:
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
         self._add_download_columns()
+        self._add_page_failed_column()
 
     def _add_download_columns(self) -> None:
         # Databases created before PDF downloads existed lack these columns.
@@ -81,6 +90,12 @@ class Store:
                 )
             if "local_path" not in cols:
                 self._db.execute("ALTER TABLE pdfs ADD COLUMN local_path TEXT")
+
+    def _add_page_failed_column(self) -> None:
+        cols = {row[1] for row in self._db.execute("PRAGMA table_info(pages)")}
+        if "failed" not in cols:
+            with self._db:
+                self._db.execute("ALTER TABLE pages ADD COLUMN failed INTEGER NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self._db.close()
@@ -184,15 +199,25 @@ class Store:
                 (handle, file_index, quality),
             )
             self._db.executemany(
-                "INSERT INTO pages (handle, file_index, page, text) VALUES (?, ?, ?, ?)",
-                [(handle, file_index, p.page, p.text) for p in pages],
+                "INSERT INTO pages (handle, file_index, page, text, failed) VALUES (?, ?, ?, ?, ?)",
+                [(handle, file_index, p.page, p.text, int(p.failed)) for p in pages],
             )
 
     def pages(self, handle: str) -> list[PageText]:
         rows = self._db.execute(
-            "SELECT page, text FROM pages WHERE handle = ? ORDER BY file_index, page", (handle,)
+            "SELECT page, text, failed FROM pages WHERE handle = ? ORDER BY file_index, page",
+            (handle,),
         ).fetchall()
-        return [PageText(page=row[0], text=row[1]) for row in rows]
+        return [PageText(page=row[0], text=row[1], failed=bool(row[2])) for row in rows]
+
+    def page_counts(self, *, province: str) -> PageCounts:
+        row = self._db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(p.failed = 0 AND TRIM(p.text) = ''), 0),"
+            " COALESCE(SUM(p.failed), 0) FROM pages p JOIN reports r ON r.handle = p.handle"
+            " WHERE r.province = ?",
+            (province,),
+        ).fetchone()
+        return PageCounts(total=row[0], empty=row[1], failed=row[2])
 
     def text_qualities(self, *, province: str) -> dict[tuple[str, int], TextQuality]:
         rows = self._db.execute(

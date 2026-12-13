@@ -112,7 +112,8 @@ def test_page_that_fails_to_extract_becomes_empty(
     with caplog.at_level(logging.WARNING, logger="estratos.text"):
         pages = extract_pages(pdf)
     assert [p.page for p in pages] == [1, 2, 3]
-    assert pages[1].text == ""
+    assert pages[1].text == "" and pages[1].failed
+    assert [p.failed for p in pages] == [False, True, False]
     assert "Primera" in pages[0].text and "Tercera" in pages[2].text
     warnings = [r for r in caplog.records if r.name == "estratos.text"]
     assert len(warnings) == 1
@@ -233,7 +234,9 @@ def test_text_command_skips_processed_unless_forced(tmp_path: Path) -> None:
     _seed(db, [good])
     assert _text(db)[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
     assert _text(db)[1].splitlines()[-1] == "good=0 poor=0 empty=0 unreadable=0 missing=0"
-    assert _text(db, "--force")[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
+    assert (
+        _text(db, "--force")[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
+    )
 
 
 def test_stats_prints_text_quality(tmp_path: Path) -> None:
@@ -245,6 +248,8 @@ def test_stats_prints_text_quality(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "text quality:" in result.output
     assert "  good: 1" in result.output
+    assert "pages:" in result.output
+    assert "  total: 1" in result.output
 
 
 def test_text_command_keeps_pages_around_a_failing_one(
@@ -262,7 +267,9 @@ def test_text_command_keeps_pages_around_a_failing_one(
     try:
         pages = store.pages("1/1")
         assert [p.page for p in pages] == [1, 2, 3]
-        assert pages[1].text == ""
+        assert pages[1].text == "" and pages[1].failed
         assert _quality(db) == {"good": 1}
+        counts = store.page_counts(province="Córdoba")
+        assert (counts.total, counts.empty, counts.failed) == (3, 0, 1)
     finally:
         store.close()
