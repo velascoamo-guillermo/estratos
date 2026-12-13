@@ -9,6 +9,7 @@ import typer
 from estratos.fetch import download_pdf
 from estratos.models import TextQuality
 from estratos.oai import HarvestError, iter_reports
+from estratos.sample import pick_sample
 from estratos.store import Store
 from estratos.text import UnreadablePdf, assess, extract_pages
 
@@ -147,3 +148,32 @@ def text(
         f"good={done['good']} poor={done['poor']} empty={done['empty']}"
         f" unreadable={done['unreadable']}"
     )
+
+
+@app.command()
+def sample(
+    province: Annotated[str, typer.Option(help="Province to sample from.")],
+    n: Annotated[int, typer.Option(min=1, help="Number of reports to pick.")] = 10,
+    quality: Annotated[TextQuality, typer.Option(help="Required text quality.")] = "good",
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Print a spread of reports across decades whose files are downloaded and readable."""
+    store = Store(db)
+    try:
+        reports = store.reports(province=province)
+        local = {(h, i): path for h, i, path in store.local_pdfs(province=province)}
+        qualities = store.text_qualities(province=province)
+    finally:
+        store.close()
+    eligible = [
+        r
+        for r in reports
+        if r.pdfs
+        and all(
+            (r.handle, i) in local and qualities.get((r.handle, i)) == quality
+            for i in range(len(r.pdfs))
+        )
+    ]
+    for r in pick_sample(eligible, n):
+        fields = [r.handle, r.aaa_id or "", str(r.campaign_year or ""), r.municipality or ""]
+        typer.echo("\t".join([*fields, str(local[(r.handle, 0)])]))

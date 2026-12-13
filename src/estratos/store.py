@@ -188,6 +188,14 @@ class Store:
         ).fetchall()
         return [PageText(page=row[0], text=row[1]) for row in rows]
 
+    def text_qualities(self, *, province: str) -> dict[tuple[str, int], TextQuality]:
+        rows = self._db.execute(
+            "SELECT t.handle, t.file_index, t.quality FROM text_files t"
+            " JOIN reports r ON r.handle = t.handle WHERE r.province = ?",
+            (province,),
+        ).fetchall()
+        return {(row[0], row[1]): row[2] for row in rows}
+
     def quality_counts(self, *, province: str) -> dict[TextQuality, int]:
         rows = self._db.execute(
             "SELECT t.quality, COUNT(*) FROM text_files t JOIN reports r ON r.handle = t.handle"
