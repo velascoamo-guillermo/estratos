@@ -400,3 +400,12 @@ def test_save_key_writes_public_json(tmp_path: Path) -> None:
     save_key(out, {"9/1": public_key(rec())})
     text = out.read_text()
     assert "quote" not in text and json.loads(text)["9/1"]["identity"]["handle"] == "9/1"
+
+
+def test_technique_agrees_whatever_the_page_or_quote() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["intervention_types"] = [
+            {"value": "excavation", "page": 9, "quote": "otra cita distinta"}
+        ]
+
+    assert status_of(compare(rec(), rec(b_side)), "technique:excavation") == "agree"
