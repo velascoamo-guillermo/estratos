@@ -1,4 +1,5 @@
 from dataclasses import replace
+from pathlib import Path
 
 from estratos.models import PdfFile, Report
 from estratos.store import Store
@@ -105,3 +106,45 @@ def test_upsert_replaces_pdfs(store: Store) -> None:
     s.upsert_report(R_TWO_PDFS)
     s.upsert_report(replace(R_TWO_PDFS, pdfs=(_PDF_A,)))
     assert s.reports()[0].pdfs == (_PDF_A,)
+
+
+def test_pending_excludes_ok_and_local_lists_ok(store: Store, tmp_path: Path) -> None:
+    store.upsert_report(R1)
+    store.upsert_report(R2)
+    assert store.pending_pdfs(province="Córdoba") == [("1/1", _PDF_A)]
+    assert store.local_pdfs(province="Córdoba") == []
+    path = tmp_path / "a.pdf"
+    store.set_pdf_status("1/1", _PDF_A.url, "ok", path)
+    assert store.pending_pdfs(province="Córdoba") == []
+    assert store.local_pdfs(province="Córdoba") == [("1/1", path)]
+    assert store.pending_pdfs(province="Sevilla") == [("1/2", _PDF_B)]
+
+
+def test_failed_pdf_stays_pending(store: Store) -> None:
+    store.upsert_report(R1)
+    store.set_pdf_status("1/1", _PDF_A.url, "failed", None)
+    assert store.pending_pdfs(province="Córdoba") == [("1/1", _PDF_A)]
+    assert store.local_pdfs(province="Córdoba") == []
+
+
+def test_upsert_keeps_download_status_of_unchanged_pdf(store: Store, tmp_path: Path) -> None:
+    store.upsert_report(R_TWO_PDFS)
+    path = tmp_path / "b.pdf"
+    store.set_pdf_status("1/4", _PDF_B.url, "ok", path)
+    store.upsert_report(R_TWO_PDFS)
+    assert store.local_pdfs(province="Jaén") == [("1/4", path)]
+    assert store.pending_pdfs(province="Jaén") == [("1/4", _PDF_A)]
+    assert store.reports() == [R_TWO_PDFS]
+
+
+def test_upsert_drops_status_of_removed_pdf_and_resets_changed_md5(
+    store: Store, tmp_path: Path
+) -> None:
+    store.upsert_report(R_TWO_PDFS)
+    store.set_pdf_status("1/4", _PDF_A.url, "ok", tmp_path / "a.pdf")
+    store.set_pdf_status("1/4", _PDF_B.url, "ok", tmp_path / "b.pdf")
+    changed_b = replace(_PDF_B, md5="cc")
+    store.upsert_report(replace(R_TWO_PDFS, pdfs=(changed_b,)))
+    assert store.reports()[0].pdfs == (changed_b,)
+    assert store.local_pdfs(province="Jaén") == []
+    assert store.pending_pdfs(province="Jaén") == [("1/4", changed_b)]

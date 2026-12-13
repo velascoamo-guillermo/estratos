@@ -3,6 +3,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from estratos.models import PdfFile, Report
 
@@ -27,6 +28,8 @@ CREATE TABLE IF NOT EXISTS pdfs (
     name TEXT NOT NULL,
     md5 TEXT NOT NULL,
     size INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    local_path TEXT,
     PRIMARY KEY (handle, url)
 );
 """
@@ -51,6 +54,18 @@ class Store:
         self._db = sqlite3.connect(path)
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
+        self._add_download_columns()
+
+    def _add_download_columns(self) -> None:
+        # Databases created before PDF downloads existed lack these columns.
+        cols = {row[1] for row in self._db.execute("PRAGMA table_info(pdfs)")}
+        with self._db:
+            if "status" not in cols:
+                self._db.execute(
+                    "ALTER TABLE pdfs ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'"
+                )
+            if "local_path" not in cols:
+                self._db.execute("ALTER TABLE pdfs ADD COLUMN local_path TEXT")
 
     def close(self) -> None:
         self._db.close()
@@ -83,12 +98,52 @@ class Store:
                     r.handle_url,
                 ),
             )
-            self._db.execute("DELETE FROM pdfs WHERE handle = ?", (r.handle,))
+            urls = [p.url for p in r.pdfs]
+            marks = ",".join("?" * len(urls))
+            self._db.execute(
+                f"DELETE FROM pdfs WHERE handle = ? AND url NOT IN ({marks})",
+                (r.handle, *urls),
+            )
+            # A changed checksum means a different file: forget the old download.
             self._db.executemany(
-                "INSERT OR REPLACE INTO pdfs (handle, url, position, name, md5, size)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO pdfs (handle, url, position, name, md5, size)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(handle, url) DO UPDATE SET
+                    position = excluded.position, name = excluded.name, size = excluded.size,
+                    status = CASE WHEN pdfs.md5 = excluded.md5 THEN pdfs.status ELSE 'pending' END,
+                    local_path = CASE WHEN pdfs.md5 = excluded.md5 THEN pdfs.local_path END,
+                    md5 = excluded.md5
+                """,
                 [(r.handle, p.url, i, p.name, p.md5, p.size) for i, p in enumerate(r.pdfs)],
             )
+
+    def set_pdf_status(
+        self, handle: str, url: str, status: Literal["ok", "failed"], local_path: Path | None
+    ) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE pdfs SET status = ?, local_path = ? WHERE handle = ? AND url = ?",
+                (status, str(local_path) if local_path else None, handle, url),
+            )
+
+    def pending_pdfs(self, *, province: str) -> list[tuple[str, PdfFile]]:
+        rows = self._db.execute(
+            "SELECT p.handle, p.url, p.name, p.md5, p.size FROM pdfs p"
+            " JOIN reports r ON r.handle = p.handle"
+            " WHERE r.province = ? AND p.status != 'ok' ORDER BY r.rowid, p.position",
+            (province,),
+        ).fetchall()
+        return [(row[0], PdfFile(url=row[1], name=row[2], md5=row[3], size=row[4])) for row in rows]
+
+    def local_pdfs(self, *, province: str) -> list[tuple[str, Path]]:
+        rows = self._db.execute(
+            "SELECT p.handle, p.local_path FROM pdfs p JOIN reports r ON r.handle = p.handle"
+            " WHERE r.province = ? AND p.status = 'ok' AND p.local_path IS NOT NULL"
+            " ORDER BY r.rowid, p.position",
+            (province,),
+        ).fetchall()
+        return [(row[0], Path(row[1])) for row in rows]
 
     def reports(self, *, province: str | None = None) -> list[Report]:
         where, args = ("WHERE province = ?", (province,)) if province is not None else ("", ())

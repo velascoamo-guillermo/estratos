@@ -5,6 +5,7 @@ from typing import Annotated
 import httpx
 import typer
 
+from estratos.fetch import download_pdf
 from estratos.oai import HarvestError, iter_reports
 from estratos.store import Store
 
@@ -19,6 +20,10 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 DbOption = Annotated[Path, typer.Option("--db", help="SQLite database path.")]
 
 
+def _client() -> httpx.Client:
+    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True)
+
+
 @app.callback()
 def main() -> None:
     """Harvest Andalusian excavation reports."""
@@ -30,9 +35,7 @@ def harvest(db: DbOption = Path("data/estratos.db")) -> None:
     store = Store(db)
     stored = 0
     try:
-        with httpx.Client(
-            headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True
-        ) as client:
+        with _client() as client:
             for report in iter_reports(client, BASE_URL, SET_SPEC, sleep=_sleep):
                 store.upsert_report(report)
                 stored += 1
@@ -69,3 +72,40 @@ def stats(
         typer.echo(f"{title}:")
         for key, n in sorted(data.items(), key=lambda kv: (-kv[1], str(kv[0]))):
             typer.echo(f"  {key}: {n}")
+
+
+@app.command("fetch-pdfs")
+def fetch_pdfs(
+    province: Annotated[str, typer.Option(help="Province whose PDFs to download.")],
+    limit: Annotated[int | None, typer.Option(min=1, help="Max files to attempt.")] = None,
+    db: DbOption = Path("data/estratos.db"),
+    dest_dir: Annotated[Path, typer.Option("--dir", help="PDF output directory.")] = Path(
+        "data/pdfs"
+    ),
+) -> None:
+    """Download the PDFs of a province, verifying their MD5 checksums."""
+    store = Store(db)
+    ok = failed = unverified = 0
+    try:
+        positions = {
+            (r.handle, p.url): n
+            for r in store.reports(province=province)
+            for n, p in enumerate(r.pdfs, start=1)
+        }
+        pending = store.pending_pdfs(province=province)[:limit]
+        with _client() as client:
+            for i, (handle, pdf) in enumerate(pending):
+                if i > 0:
+                    _sleep(1.0)
+                name = f"{handle.replace('/', '_')}__{positions[(handle, pdf.url)]}.pdf"
+                path = dest_dir / name
+                if download_pdf(client, pdf, path):
+                    store.set_pdf_status(handle, pdf.url, "ok", path)
+                    ok += 1
+                    unverified += pdf.md5 == ""
+                else:
+                    store.set_pdf_status(handle, pdf.url, "failed", None)
+                    failed += 1
+    finally:
+        store.close()
+    typer.echo(f"ok={ok} failed={failed} unverified={unverified}")
