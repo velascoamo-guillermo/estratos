@@ -51,3 +51,11 @@ def test_detailed_counts_record_without_handle_as_unparseable() -> None:
 def test_year_rejects_non_ascii_digits() -> None:
     assert _year("²") is None
     assert _year("2005") == 2005
+
+
+def test_pdf_size_with_non_ascii_digit_does_not_crash() -> None:
+    xml = fixture("xoai_page.xml").replace(
+        b'<field name="size">1234</field>', '<field name="size">²</field>'.encode()
+    )
+    reports, _ = parse_xoai_page(xml)
+    assert [p.size for p in reports[0].pdfs] == [0]

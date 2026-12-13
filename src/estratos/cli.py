@@ -63,6 +63,9 @@ def stats(
     db: DbOption = Path("data/estratos.db"),
 ) -> None:
     """Print counts of the stored reports."""
+    if not db.exists():
+        typer.echo(f"error: database not found: {db}", err=True)
+        raise typer.Exit(1)
     store = Store(db)
     try:
         c = store.counts(province=province)

@@ -70,7 +70,7 @@ def _pdfs(root: ET.Element) -> tuple[PdfFile, ...]:
                     url=url,
                     name=_field(bs, "name") or "",
                     md5=_field(bs, "checksum") or "",
-                    size=int(size) if size is not None and size.isdigit() else 0,
+                    size=int(size) if size is not None and size.isascii() and size.isdigit() else 0,
                 )
             )
     return tuple(pdfs)
@@ -151,6 +151,14 @@ class HarvestError(Exception):
 
 
 _BACKOFF_S = (2.0, 4.0, 8.0)
+_MAX_RETRY_AFTER_S = 60.0
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("Retry-After", "").strip()
+    if value.isascii() and value.isdigit():
+        return min(float(value), _MAX_RETRY_AFTER_S)
+    return None
 
 
 def _get(
@@ -164,7 +172,11 @@ def _get(
         else:
             if response.status_code < 400:
                 return response.content
-            if response.status_code < 500:
+            if response.status_code == 429:
+                override = _retry_after(response)
+                if override is not None and wait is not None:
+                    wait = override
+            elif response.status_code < 500:
                 raise HarvestError(f"HTTP {response.status_code} from {base_url}")
             failure = f"HTTP {response.status_code}"
         if wait is None:
