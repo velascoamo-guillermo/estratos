@@ -1,6 +1,7 @@
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import httpx
 
@@ -75,10 +76,12 @@ def _pdfs(root: ET.Element) -> tuple[PdfFile, ...]:
     return tuple(pdfs)
 
 
-def _parse_record(record: ET.Element) -> Report | None:
+def _is_deleted(record: ET.Element) -> bool:
     header = record.find(f"{_OAI}header")
-    if header is not None and header.get("status") == "deleted":
-        return None
+    return header is not None and header.get("status") == "deleted"
+
+
+def _parse_record(record: ET.Element) -> Report | None:
     outer = record.find(f"{_OAI}metadata")
     root = outer.find(f"{_XOAI}metadata") if outer is not None else None
     if root is None:
@@ -104,17 +107,43 @@ def _parse_record(record: ET.Element) -> Report | None:
     )
 
 
-def parse_xoai_page(xml: bytes) -> tuple[list[Report], str | None]:
-    """Parse one ListRecords page: (reports, resumption token or None on the last page)."""
+@dataclass(frozen=True)
+class ParsedPage:
+    reports: list[Report]
+    token: str | None
+    deleted: int
+    unparseable: int
+
+
+@dataclass
+class SkipCounts:
+    deleted: int = 0
+    unparseable: int = 0
+
+
+def parse_xoai_page_detailed(xml: bytes) -> ParsedPage:
+    """Parse one ListRecords page, counting the records that were skipped and why."""
     root = ET.fromstring(xml)
     reports: list[Report] = []
+    deleted = unparseable = 0
     for record in root.iter(f"{_OAI}record"):
+        if _is_deleted(record):
+            deleted += 1
+            continue
         report = _parse_record(record)
-        if report is not None:
+        if report is None:
+            unparseable += 1
+        else:
             reports.append(report)
     token = root.find(f".//{_OAI}resumptionToken")
     text = token.text.strip() if token is not None and token.text else ""
-    return reports, text or None
+    return ParsedPage(reports, text or None, deleted, unparseable)
+
+
+def parse_xoai_page(xml: bytes) -> tuple[list[Report], str | None]:
+    """Parse one ListRecords page: (reports, resumption token or None on the last page)."""
+    page = parse_xoai_page_detailed(xml)
+    return page.reports, page.token
 
 
 class HarvestError(Exception):
@@ -166,6 +195,7 @@ def iter_reports(
     *,
     delay_s: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
+    skips: SkipCounts | None = None,
 ) -> Iterator[Report]:
     """Walk every ListRecords page of a set, following resumption tokens."""
     params = {"verb": "ListRecords", "metadataPrefix": "xoai", "set": set_spec}
@@ -177,8 +207,11 @@ def iter_reports(
         xml = _get(client, base_url, params, sleep)
         if _check_oai_error(xml):
             return
-        reports, token = parse_xoai_page(xml)
-        yield from reports
-        if token is None:
+        page = parse_xoai_page_detailed(xml)
+        if skips is not None:
+            skips.deleted += page.deleted
+            skips.unparseable += page.unparseable
+        yield from page.reports
+        if page.token is None:
             return
-        params = {"verb": "ListRecords", "resumptionToken": token}
+        params = {"verb": "ListRecords", "resumptionToken": page.token}

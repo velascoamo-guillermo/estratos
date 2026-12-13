@@ -8,7 +8,7 @@ import typer
 
 from estratos.fetch import download_pdf
 from estratos.models import TextQuality
-from estratos.oai import HarvestError, iter_reports
+from estratos.oai import HarvestError, SkipCounts, iter_reports
 from estratos.sample import pick_sample
 from estratos.store import Store
 from estratos.text import UnreadablePdf, assess, extract_pages
@@ -33,23 +33,28 @@ def main() -> None:
     """Harvest Andalusian excavation reports."""
 
 
+def _harvest_summary(stored: int, skips: SkipCounts) -> str:
+    return f"harvested={stored} deleted={skips.deleted} unparseable={skips.unparseable}"
+
+
 @app.command()
 def harvest(db: DbOption = Path("data/estratos.db")) -> None:
     """Harvest every AAA record into the local database."""
     store = Store(db)
     stored = 0
+    skips = SkipCounts()
     try:
         with _client() as client:
-            for report in iter_reports(client, BASE_URL, SET_SPEC, sleep=_sleep):
+            for report in iter_reports(client, BASE_URL, SET_SPEC, sleep=_sleep, skips=skips):
                 store.upsert_report(report)
                 stored += 1
     except HarvestError as exc:
         typer.echo(f"harvest failed: {exc}", err=True)
-        typer.echo(f"harvested={stored}")
+        typer.echo(_harvest_summary(stored, skips))
         raise typer.Exit(1) from exc
     finally:
         store.close()
-    typer.echo(f"harvested={stored}")
+    typer.echo(_harvest_summary(stored, skips))
 
 
 @app.command()

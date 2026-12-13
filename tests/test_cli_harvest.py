@@ -97,3 +97,16 @@ def test_stats_province_filters(harvested_db: Path) -> None:
     assert result.output.count("by province:") == 1
     assert "  Córdoba: 1" in result.output
     assert "Sevilla" not in result.output
+
+
+@respx.mock
+def test_harvest_final_line_reports_skips(tmp_path: Path) -> None:
+    respx.get(BASE_URL).mock(
+        side_effect=[
+            httpx.Response(200, content=fixture("xoai_page.xml")),
+            httpx.Response(200, content=fixture("xoai_unparseable_page.xml")),
+        ]
+    )
+    result = runner.invoke(app, ["harvest", "--db", str(tmp_path / "t.db")])
+    assert result.exit_code == 0
+    assert result.output.splitlines()[-1] == "harvested=3 deleted=1 unparseable=1"

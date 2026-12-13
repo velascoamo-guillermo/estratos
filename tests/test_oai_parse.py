@@ -1,4 +1,4 @@
-from estratos.oai import parse_xoai_page
+from estratos.oai import parse_xoai_page, parse_xoai_page_detailed
 from tests.conftest import fixture
 
 
@@ -34,3 +34,15 @@ def test_deleted_records_are_skipped() -> None:
 
 def test_last_page_has_no_token() -> None:
     assert parse_xoai_page(fixture("xoai_last_page.xml"))[1] is None
+
+
+def test_detailed_counts_deleted_records() -> None:
+    page = parse_xoai_page_detailed(fixture("xoai_page.xml"))
+    assert (len(page.reports), page.token) == (3, "tok123")
+    assert (page.deleted, page.unparseable) == (1, 0)
+
+
+def test_detailed_counts_record_without_handle_as_unparseable() -> None:
+    page = parse_xoai_page_detailed(fixture("xoai_unparseable_page.xml"))
+    assert page.reports == []
+    assert (page.deleted, page.unparseable) == (0, 1)
