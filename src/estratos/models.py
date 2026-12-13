@@ -1,4 +1,7 @@
 from dataclasses import dataclass
+from typing import Literal
+
+TextQuality = Literal["good", "poor", "empty", "unreadable"]
 
 
 @dataclass(frozen=True)
@@ -23,3 +26,9 @@ class Report:
     licence: str | None
     handle_url: str
     pdfs: tuple[PdfFile, ...]
+
+
+@dataclass(frozen=True)
+class PageText:
+    page: int
+    text: str

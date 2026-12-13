@@ -1,7 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from estratos.models import PdfFile, Report
+from estratos.models import PageText, PdfFile, Report
 from estratos.store import Store
 
 
@@ -148,3 +148,32 @@ def test_upsert_drops_status_of_removed_pdf_and_resets_changed_md5(
     assert store.reports()[0].pdfs == (changed_b,)
     assert store.local_pdfs(province="Jaén") == []
     assert store.pending_pdfs(province="Jaén") == [("1/4", changed_b)]
+
+
+def test_save_pages_replaces_and_orders_by_file_then_page(store: Store) -> None:
+    store.upsert_report(R_TWO_PDFS)
+    store.save_pages("1/4", 1, [PageText(1, "b1"), PageText(2, "b2")], "good")
+    store.save_pages("1/4", 0, [PageText(1, "a1"), PageText(2, "a2")], "good")
+    assert [p.text for p in store.pages("1/4")] == ["a1", "a2", "b1", "b2"]
+    store.save_pages("1/4", 0, [PageText(1, "new")], "poor")
+    assert [p.text for p in store.pages("1/4")] == ["new", "b1", "b2"]
+
+
+def test_quality_counts_per_file_only_occurring_and_province(store: Store) -> None:
+    store.upsert_report(R_TWO_PDFS)
+    store.upsert_report(R2)
+    store.save_pages("1/4", 0, [PageText(1, "x")], "poor")
+    store.save_pages("1/4", 1, [], "unreadable")
+    store.save_pages("1/2", 0, [PageText(1, "y")], "good")
+    assert store.quality_counts(province="Jaén") == {"poor": 1, "unreadable": 1}
+    assert store.quality_counts(province="Sevilla") == {"good": 1}
+    assert store.quality_counts(province="Córdoba") == {}
+
+
+def test_save_pages_with_no_pages_stores_quality_only(store: Store) -> None:
+    store.upsert_report(R1)
+    store.save_pages("1/1", 0, [], "empty")
+    assert store.pages("1/1") == []
+    assert store.quality_counts(province="Córdoba") == {"empty": 1}
+    assert store.has_text("1/1", 0)
+    assert not store.has_text("1/1", 1)

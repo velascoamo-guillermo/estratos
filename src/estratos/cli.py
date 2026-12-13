@@ -1,4 +1,5 @@
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Annotated
 
@@ -6,8 +7,10 @@ import httpx
 import typer
 
 from estratos.fetch import download_pdf
+from estratos.models import TextQuality
 from estratos.oai import HarvestError, iter_reports
 from estratos.store import Store
+from estratos.text import UnreadablePdf, assess, extract_pages
 
 BASE_URL = "https://www.juntadeandalucia.es/cultura/tabula/oai/request"
 SET_SPEC = "com_20.500.11947_102"
@@ -57,6 +60,7 @@ def stats(
     store = Store(db)
     try:
         c = store.counts(province=province)
+        quality = store.quality_counts(province=province) if province is not None else {}
     finally:
         store.close()
     typer.echo(f"total: {c.total}")
@@ -72,6 +76,10 @@ def stats(
         typer.echo(f"{title}:")
         for key, n in sorted(data.items(), key=lambda kv: (-kv[1], str(kv[0]))):
             typer.echo(f"  {key}: {n}")
+    if quality:
+        typer.echo("text quality:")
+        for label, n in sorted(quality.items(), key=lambda kv: (-kv[1], kv[0])):
+            typer.echo(f"  {label}: {n}")
 
 
 @app.command("fetch-pdfs")
@@ -109,3 +117,33 @@ def fetch_pdfs(
     finally:
         store.close()
     typer.echo(f"ok={ok} failed={failed} unverified={unverified}")
+
+
+@app.command()
+def text(
+    province: Annotated[str, typer.Option(help="Province whose PDFs to extract.")],
+    force: Annotated[bool, typer.Option(help="Re-extract files already processed.")] = False,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Extract page-numbered text from downloaded PDFs and flag its quality."""
+    store = Store(db)
+    done: Counter[TextQuality] = Counter()
+    try:
+        for handle, index, path in store.local_pdfs(province=province):
+            if not force and store.has_text(handle, index):
+                continue
+            try:
+                pages = extract_pages(path)
+            except UnreadablePdf:
+                store.save_pages(handle, index, [], "unreadable")
+                done["unreadable"] += 1
+                continue
+            quality = assess(pages)
+            store.save_pages(handle, index, [] if quality == "empty" else pages, quality)
+            done[quality] += 1
+    finally:
+        store.close()
+    typer.echo(
+        f"good={done['good']} poor={done['poor']} empty={done['empty']}"
+        f" unreadable={done['unreadable']}"
+    )

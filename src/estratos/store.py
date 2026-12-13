@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from estratos.models import PdfFile, Report
+from estratos.models import PageText, PdfFile, Report, TextQuality
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports (
@@ -31,6 +31,21 @@ CREATE TABLE IF NOT EXISTS pdfs (
     status TEXT NOT NULL DEFAULT 'pending',
     local_path TEXT,
     PRIMARY KEY (handle, url)
+);
+CREATE TABLE IF NOT EXISTS text_files (
+    handle TEXT NOT NULL REFERENCES reports(handle) ON DELETE CASCADE,
+    file_index INTEGER NOT NULL,
+    quality TEXT NOT NULL,
+    PRIMARY KEY (handle, file_index)
+);
+CREATE TABLE IF NOT EXISTS pages (
+    handle TEXT NOT NULL,
+    file_index INTEGER NOT NULL,
+    page INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (handle, file_index, page),
+    FOREIGN KEY (handle, file_index) REFERENCES text_files(handle, file_index)
+        ON DELETE CASCADE
 );
 """
 
@@ -144,6 +159,42 @@ class Store:
             (province,),
         ).fetchall()
         return [(row[0], row[1], Path(row[2])) for row in rows]
+
+    def has_text(self, handle: str, file_index: int) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM text_files WHERE handle = ? AND file_index = ?", (handle, file_index)
+        ).fetchone()
+        return row is not None
+
+    def save_pages(
+        self, handle: str, file_index: int, pages: list[PageText], quality: TextQuality
+    ) -> None:
+        with self._db:
+            self._db.execute(
+                "DELETE FROM text_files WHERE handle = ? AND file_index = ?", (handle, file_index)
+            )
+            self._db.execute(
+                "INSERT INTO text_files (handle, file_index, quality) VALUES (?, ?, ?)",
+                (handle, file_index, quality),
+            )
+            self._db.executemany(
+                "INSERT INTO pages (handle, file_index, page, text) VALUES (?, ?, ?, ?)",
+                [(handle, file_index, p.page, p.text) for p in pages],
+            )
+
+    def pages(self, handle: str) -> list[PageText]:
+        rows = self._db.execute(
+            "SELECT page, text FROM pages WHERE handle = ? ORDER BY file_index, page", (handle,)
+        ).fetchall()
+        return [PageText(page=row[0], text=row[1]) for row in rows]
+
+    def quality_counts(self, *, province: str) -> dict[TextQuality, int]:
+        rows = self._db.execute(
+            "SELECT t.quality, COUNT(*) FROM text_files t JOIN reports r ON r.handle = t.handle"
+            " WHERE r.province = ? GROUP BY t.quality",
+            (province,),
+        ).fetchall()
+        return {row[0]: row[1] for row in rows}
 
     def reports(self, *, province: str | None = None) -> list[Report]:
         where, args = ("WHERE province = ?", (province,)) if province is not None else ("", ())
