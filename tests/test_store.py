@@ -177,3 +177,30 @@ def test_save_pages_with_no_pages_stores_quality_only(store: Store) -> None:
     assert store.quality_counts(province="Córdoba") == {"empty": 1}
     assert store.has_text("1/1", 0)
     assert not store.has_text("1/1", 1)
+
+
+def _with_text(s: Store, report: Report) -> None:
+    s.upsert_report(report)
+    s.save_pages(report.handle, 0, [PageText(1, "texto")], "good")
+
+
+def test_unchanged_upsert_keeps_text(store: Store) -> None:
+    _with_text(store, R_TWO_PDFS)
+    store.upsert_report(R_TWO_PDFS)
+    assert store.has_text("1/4", 0)
+    assert store.pages("1/4") == [PageText(1, "texto")]
+
+
+def test_changed_md5_drops_text(store: Store) -> None:
+    _with_text(store, R_TWO_PDFS)
+    changed = replace(_PDF_B, md5="cc")
+    store.upsert_report(replace(R_TWO_PDFS, pdfs=(changed, _PDF_A)))
+    assert not store.has_text("1/4", 0)
+    assert store.pages("1/4") == []
+
+
+def test_removed_first_pdf_drops_text(store: Store) -> None:
+    _with_text(store, R_TWO_PDFS)
+    store.upsert_report(replace(R_TWO_PDFS, pdfs=(_PDF_A,)))
+    assert not store.has_text("1/4", 0)
+    assert store.pages("1/4") == []

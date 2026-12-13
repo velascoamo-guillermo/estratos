@@ -87,6 +87,12 @@ class Store:
 
     def upsert_report(self, r: Report) -> None:
         with self._db:
+            # Text is keyed on file position: any change to the file list invalidates it.
+            stored = self._db.execute(
+                "SELECT url, md5 FROM pdfs WHERE handle = ? ORDER BY position", (r.handle,)
+            ).fetchall()
+            if [tuple(row) for row in stored] != [(p.url, p.md5) for p in r.pdfs]:
+                self._db.execute("DELETE FROM text_files WHERE handle = ?", (r.handle,))
             self._db.execute(
                 """
                 INSERT INTO reports (handle, aaa_id, title, authors, abstract, province,
