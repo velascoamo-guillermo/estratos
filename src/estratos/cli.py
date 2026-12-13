@@ -1,5 +1,7 @@
+import json
 import time
 from collections import Counter
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -7,7 +9,8 @@ import httpx
 import typer
 
 from estratos.fetch import download_pdf
-from estratos.models import TextQuality
+from estratos.keysplit import pick_key_split
+from estratos.models import Report, TextQuality
 from estratos.oai import HarvestError, SkipCounts, iter_reports
 from estratos.sample import pick_sample
 from estratos.store import Store
@@ -177,6 +180,16 @@ def sample(
     db: DbOption = Path("data/estratos.db"),
 ) -> None:
     """Print a spread of reports across decades whose files are downloaded and readable."""
+    eligible, local = _eligible(db, province, quality)
+    for r in pick_sample(eligible, n):
+        fields = [r.handle, r.aaa_id or "", str(r.campaign_year or ""), r.municipality or ""]
+        typer.echo("\t".join([*fields, str(local[(r.handle, 0)])]))
+
+
+def _eligible(
+    db: Path, province: str, quality: TextQuality
+) -> tuple[list[Report], dict[tuple[str, int], Path]]:
+    """Reports whose every PDF is downloaded and has the required text quality."""
     store = Store(db)
     try:
         reports = store.reports(province=province)
@@ -193,6 +206,34 @@ def sample(
             for i in range(len(r.pdfs))
         )
     ]
-    for r in pick_sample(eligible, n):
-        fields = [r.handle, r.aaa_id or "", str(r.campaign_year or ""), r.municipality or ""]
-        typer.echo("\t".join([*fields, str(local[(r.handle, 0)])]))
+    return eligible, local
+
+
+@app.command("key-split")
+def key_split(
+    province: Annotated[str, typer.Option(help="Province to draw the answer key from.")],
+    db: DbOption = Path("data/estratos.db"),
+    out: Annotated[Path, typer.Option(help="Output JSON path.")] = Path("eval/key/split.json"),
+    seed: Annotated[int, typer.Option(help="Random seed.")] = 29,
+    exclude_file: Annotated[Path, typer.Option(help="Handles to exclude, one per line.")] = Path(
+        "eval/key/form-freeze-handles.txt"
+    ),
+    force: Annotated[bool, typer.Option(help="Overwrite an existing output file.")] = False,
+) -> None:
+    """Choose the answer-key reports once and write the dev / held-out handles."""
+    if out.exists() and not force:
+        typer.echo(f"{out} exists; the split is chosen once. Use --force to replace it.", err=True)
+        raise typer.Exit(1)
+    exclude = {line.strip() for line in exclude_file.read_text().splitlines() if line.strip()}
+    eligible, _ = _eligible(db, province, "good")
+    split = pick_key_split(eligible, exclude=exclude, seed=seed)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "seed": seed,
+        "created": date.today().isoformat(),
+        "province": province,
+        "dev": split.dev,
+        "heldout": split.heldout,
+    }
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    typer.echo(f"dev={len(split.dev)} heldout={len(split.heldout)} -> {out}")
