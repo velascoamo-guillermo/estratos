@@ -1,5 +1,4 @@
 from dataclasses import replace
-from pathlib import Path
 
 from estratos.models import PdfFile, Report
 from estratos.store import Store
@@ -50,28 +49,36 @@ R_TWO_PDFS = _report(
 )
 
 
-def test_upsert_is_idempotent(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_upsert_is_idempotent(store: Store) -> None:
+    s = store
     s.upsert_report(R1)
     s.upsert_report(R1)
     assert s.counts().total == 1
 
 
-def test_upsert_updates_changed_fields(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_upsert_updates_changed_fields(store: Store) -> None:
+    s = store
     s.upsert_report(R1)
-    s.upsert_report(replace(R1, title="nuevo"))
-    assert s.reports()[0].title == "nuevo"
+    changed = replace(
+        R1,
+        title="nuevo",
+        province="Sevilla",
+        licence="CC-BY-NC",
+        campaign_year=2010,
+        municipality="Écija",
+    )
+    s.upsert_report(changed)
+    assert s.reports() == [changed]
 
 
-def test_roundtrip_preserves_report(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_roundtrip_preserves_report(store: Store) -> None:
+    s = store
     s.upsert_report(R_TWO_PDFS)
     assert s.reports() == [R_TWO_PDFS]
 
 
-def test_province_filter_and_counts(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_province_filter_and_counts(store: Store) -> None:
+    s = store
     for r in (R1, R2, R3):
         s.upsert_report(r)
     c = s.counts()
@@ -81,8 +88,8 @@ def test_province_filter_and_counts(tmp_path: Path) -> None:
     assert [r.handle for r in s.reports(province="Córdoba")] == [R1.handle]
 
 
-def test_filtered_counts_cover_only_that_province(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_filtered_counts_cover_only_that_province(store: Store) -> None:
+    s = store
     for r in (R1, R2, R3):
         s.upsert_report(r)
     c = s.counts(province="Córdoba")
@@ -93,8 +100,8 @@ def test_filtered_counts_cover_only_that_province(tmp_path: Path) -> None:
     assert c.licences == {"CC-BY": 1}
 
 
-def test_upsert_replaces_pdfs(tmp_path: Path) -> None:
-    s = Store(tmp_path / "t.db")
+def test_upsert_replaces_pdfs(store: Store) -> None:
+    s = store
     s.upsert_report(R_TWO_PDFS)
     s.upsert_report(replace(R_TWO_PDFS, pdfs=(_PDF_A,)))
     assert s.reports()[0].pdfs == (_PDF_A,)

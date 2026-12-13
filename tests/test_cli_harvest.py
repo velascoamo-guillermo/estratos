@@ -23,6 +23,14 @@ def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:  # pyright: ignore[repor
     monkeypatch.setattr(cli, "_sleep", _instant)
 
 
+def _total(db: Path) -> int:
+    s = Store(db)
+    try:
+        return s.counts().total
+    finally:
+        s.close()
+
+
 @respx.mock
 def test_harvest_rerun_after_failure_has_no_duplicates(tmp_path: Path) -> None:
     db = tmp_path / "t.db"
@@ -34,7 +42,8 @@ def test_harvest_rerun_after_failure_has_no_duplicates(tmp_path: Path) -> None:
     )
     first = runner.invoke(app, ["harvest", "--db", str(db)])
     assert first.exit_code == 1
-    assert Store(db).counts().total == 3
+    assert "harvested=3" in first.output
+    assert _total(db) == 3
 
     respx.reset()
     respx.get(BASE_URL).mock(
@@ -46,7 +55,7 @@ def test_harvest_rerun_after_failure_has_no_duplicates(tmp_path: Path) -> None:
     second = runner.invoke(app, ["harvest", "--db", str(db)])
     assert second.exit_code == 0
     assert "harvested=4" in second.output
-    assert Store(db).counts().total == 4
+    assert _total(db) == 4
 
 
 @respx.mock
@@ -60,16 +69,31 @@ def test_harvest_sends_user_agent(tmp_path: Path) -> None:
     assert request.headers["User-Agent"] == "estratos-harvester"
 
 
-@respx.mock
-def test_stats_prints_counts(tmp_path: Path) -> None:
+@pytest.fixture
+def harvested_db(tmp_path: Path) -> Path:
     db = tmp_path / "t.db"
-    respx.get(BASE_URL).mock(
-        side_effect=[
-            httpx.Response(200, content=fixture("xoai_page.xml")),
-            httpx.Response(200, content=fixture("xoai_last_page.xml")),
-        ]
-    )
-    runner.invoke(app, ["harvest", "--db", str(db)])
-    result = runner.invoke(app, ["stats", "--db", str(db)])
+    with respx.mock:
+        respx.get(BASE_URL).mock(
+            side_effect=[
+                httpx.Response(200, content=fixture("xoai_page.xml")),
+                httpx.Response(200, content=fixture("xoai_last_page.xml")),
+            ]
+        )
+        runner.invoke(app, ["harvest", "--db", str(db)])
+    return db
+
+
+def test_stats_prints_counts(harvested_db: Path) -> None:
+    result = runner.invoke(app, ["stats", "--db", str(harvested_db)])
     assert result.exit_code == 0
     assert "total: 4" in result.output
+    assert result.output.count("by province:") == 1
+
+
+def test_stats_province_filters(harvested_db: Path) -> None:
+    result = runner.invoke(app, ["stats", "--province", "Córdoba", "--db", str(harvested_db)])
+    assert result.exit_code == 0
+    assert "total: 1" in result.output
+    assert result.output.count("by province:") == 1
+    assert "  Córdoba: 1" in result.output
+    assert "Sevilla" not in result.output
