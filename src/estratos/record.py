@@ -44,6 +44,7 @@ class Modality(StrEnum):
 class Outcome(StrEnum):
     POSITIVE = "positive"
     NEGATIVE = "negative"
+    NOT_STATED = "not_stated"
 
 
 class FindCategory(StrEnum):
@@ -55,6 +56,7 @@ class FindCategory(StrEnum):
     METAL = "metal"
     GLASS = "glass"
     FAUNA = "fauna"
+    BOTANICAL = "botanical"
     ARCHITECTURAL = "architectural"
     OTHER = "other"
 
@@ -70,6 +72,10 @@ class StructureType(StrEnum):
     DWELLING = "dwelling"
     RELIGIOUS = "religious"
     BRIDGE = "bridge"
+    KILN = "kiln"
+    DEFENCE = "defence"
+    PRODUCTION = "production"
+    MINING = "mining"
     OTHER = "other"
 
 
@@ -80,59 +86,94 @@ class LocationPrecision(StrEnum):
     MUNICIPALITY = "municipality"
 
 
-LABELS: dict[StrEnum, Label] = {
-    Period.PREHISTORIC: Label("Prehistoria", "Prehistoric"),
-    Period.PROTOHISTORIC: Label("Protohistoria / Ibérico", "Protohistoric / Iberian"),
-    Period.ROMAN: Label("Romano", "Roman"),
-    Period.LATE_ANTIQUE: Label("Antigüedad tardía", "Late Antique"),
-    Period.ISLAMIC: Label("Islámico", "Islamic"),
-    Period.MEDIEVAL_CHRISTIAN: Label("Medieval cristiano", "Medieval Christian"),
-    Period.MODERN: Label("Moderno", "Modern"),
-    Period.CONTEMPORARY: Label("Contemporáneo", "Contemporary"),
-    Period.UNDETERMINED: Label("Indeterminado", "Undetermined"),
-    InterventionType.EXCAVATION: Label(
-        "Excavación (incluye sondeos)", "Excavation (incl. test pits)"
-    ),
-    InterventionType.SURVEY: Label("Prospección", "Survey"),
-    InterventionType.MONITORING: Label("Control de movimiento de tierras", "Earthworks monitoring"),
-    InterventionType.BUILDING_ANALYSIS: Label(
-        "Análisis de estructuras en pie", "Analysis of standing structures"
-    ),
-    InterventionType.OTHER: Label("Otra", "Other"),
-    Modality.PREVENTIVE: Label("Preventiva", "Preventive"),
-    Modality.URGENT: Label("De urgencia", "Urgent"),
-    Modality.SYSTEMATIC: Label("Sistemática / de investigación", "Systematic / research"),
-    Modality.OTHER: Label("Otra", "Other"),
-    Outcome.POSITIVE: Label("Positivo", "Positive"),
-    Outcome.NEGATIVE: Label("Negativo (sin restos)", "Negative (no remains)"),
-    FindCategory.CERAMICS: Label("Cerámica", "Ceramics"),
-    FindCategory.COINS: Label("Monedas", "Coins"),
-    FindCategory.INSCRIPTIONS: Label("Inscripciones", "Inscriptions"),
-    FindCategory.HUMAN_REMAINS: Label("Restos humanos", "Human remains"),
-    FindCategory.LITHICS: Label("Industria lítica", "Lithics"),
-    FindCategory.METAL: Label("Metal", "Metal"),
-    FindCategory.GLASS: Label("Vidrio", "Glass"),
-    FindCategory.FAUNA: Label("Fauna", "Fauna"),
-    FindCategory.ARCHITECTURAL: Label(
-        "Elementos constructivos y decorativos", "Architectural elements"
-    ),
-    FindCategory.OTHER: Label("Otros", "Other"),
-    StructureType.WALL: Label("Muro, cimentación o defensa", "Wall, foundation or defence"),
-    StructureType.FLOOR: Label("Pavimento o mosaico", "Floor or mosaic"),
-    StructureType.BURIAL: Label("Enterramiento", "Burial"),
-    StructureType.WELL_OR_CISTERN: Label("Pozo, aljibe o cisterna", "Well or cistern"),
-    StructureType.PIT: Label("Fosa, silo o basurero", "Pit, silo or refuse pit"),
-    StructureType.ROAD: Label("Calle o calzada", "Street or road"),
-    StructureType.WATER_WORKS: Label("Canalización o acueducto", "Channel or aqueduct"),
-    StructureType.DWELLING: Label("Vivienda", "Dwelling"),
-    StructureType.RELIGIOUS: Label("Edificio religioso", "Religious building"),
-    StructureType.BRIDGE: Label("Puente", "Bridge"),
-    StructureType.OTHER: Label("Otra", "Other"),
-    LocationPrecision.PRINTED_COORDINATES: Label("Coordenadas impresas", "Printed coordinates"),
-    LocationPrecision.ADDRESS: Label("Dirección", "Address"),
-    LocationPrecision.SITE_NAMED: Label("Yacimiento nombrado", "Named site"),
-    LocationPrecision.MUNICIPALITY: Label("Municipio", "Municipality"),
+LABELS: dict[type[StrEnum], dict[str, Label]] = {
+    Period: {
+        Period.PREHISTORIC.value: Label("Prehistoria", "Prehistoric"),
+        Period.PROTOHISTORIC.value: Label("Protohistoria / Ibérico", "Protohistoric / Iberian"),
+        Period.ROMAN.value: Label("Romano", "Roman"),
+        Period.LATE_ANTIQUE.value: Label("Antigüedad tardía", "Late Antique"),
+        Period.ISLAMIC.value: Label("Islámico", "Islamic"),
+        Period.MEDIEVAL_CHRISTIAN.value: Label("Medieval cristiano", "Medieval Christian"),
+        Period.MODERN.value: Label("Moderno", "Modern"),
+        Period.CONTEMPORARY.value: Label("Contemporáneo", "Contemporary"),
+        Period.UNDETERMINED.value: Label("Indeterminado", "Undetermined"),
+    },
+    InterventionType: {
+        InterventionType.EXCAVATION.value: Label(
+            "Excavación (incluye sondeos)", "Excavation (incl. test pits)"
+        ),
+        InterventionType.SURVEY.value: Label("Prospección", "Survey"),
+        InterventionType.MONITORING.value: Label(
+            "Control de movimiento de tierras", "Earthworks monitoring"
+        ),
+        InterventionType.BUILDING_ANALYSIS.value: Label(
+            "Análisis de estructuras en pie", "Analysis of standing structures"
+        ),
+        InterventionType.OTHER.value: Label("Otra", "Other"),
+    },
+    Modality: {
+        Modality.PREVENTIVE.value: Label("Preventiva", "Preventive"),
+        Modality.URGENT.value: Label("De urgencia", "Urgent"),
+        Modality.SYSTEMATIC.value: Label("Sistemática / de investigación", "Systematic / research"),
+        Modality.OTHER.value: Label("Otra", "Other"),
+    },
+    Outcome: {
+        Outcome.POSITIVE.value: Label("Positivo", "Positive"),
+        Outcome.NEGATIVE.value: Label("Negativo (sin restos)", "Negative (no remains)"),
+        Outcome.NOT_STATED.value: Label("No indicado", "Not stated"),
+    },
+    FindCategory: {
+        FindCategory.CERAMICS.value: Label("Cerámica", "Ceramics"),
+        FindCategory.COINS.value: Label("Monedas", "Coins"),
+        FindCategory.INSCRIPTIONS.value: Label("Inscripciones", "Inscriptions"),
+        FindCategory.HUMAN_REMAINS.value: Label("Restos humanos", "Human remains"),
+        FindCategory.LITHICS.value: Label("Industria lítica", "Lithics"),
+        FindCategory.METAL.value: Label("Metal", "Metal"),
+        FindCategory.GLASS.value: Label("Vidrio", "Glass"),
+        FindCategory.FAUNA.value: Label("Fauna", "Fauna"),
+        FindCategory.ARCHITECTURAL.value: Label(
+            "Elementos constructivos y decorativos", "Architectural elements"
+        ),
+        FindCategory.OTHER.value: Label("Otros", "Other"),
+        FindCategory.BOTANICAL.value: Label(
+            "Restos botánicos (semillas, cereal carbonizado, madera)",
+            "Botanical remains (seeds, charred cereal, wood)",
+        ),
+    },
+    StructureType: {
+        StructureType.WALL.value: Label(
+            "Muro, cimentación o defensa", "Wall, foundation or defence"
+        ),
+        StructureType.FLOOR.value: Label("Pavimento o mosaico", "Floor or mosaic"),
+        StructureType.BURIAL.value: Label("Enterramiento", "Burial"),
+        StructureType.WELL_OR_CISTERN.value: Label("Pozo, aljibe o cisterna", "Well or cistern"),
+        StructureType.PIT.value: Label("Fosa, silo o basurero", "Pit, silo or refuse pit"),
+        StructureType.ROAD.value: Label("Calle o calzada", "Street or road"),
+        StructureType.WATER_WORKS.value: Label("Canalización o acueducto", "Channel or aqueduct"),
+        StructureType.DWELLING.value: Label("Vivienda", "Dwelling"),
+        StructureType.RELIGIOUS.value: Label("Edificio religioso", "Religious building"),
+        StructureType.BRIDGE.value: Label("Puente", "Bridge"),
+        StructureType.OTHER.value: Label("Otra", "Other"),
+        StructureType.KILN.value: Label("Horno", "Kiln"),
+        StructureType.DEFENCE.value: Label("Defensa", "Defence"),
+        StructureType.PRODUCTION.value: Label(
+            "Instalación productiva (no horno)", "Production installation (not a kiln)"
+        ),
+        StructureType.MINING.value: Label("Minería", "Mining"),
+    },
+    LocationPrecision: {
+        LocationPrecision.PRINTED_COORDINATES.value: Label(
+            "Coordenadas impresas", "Printed coordinates"
+        ),
+        LocationPrecision.ADDRESS.value: Label("Dirección", "Address"),
+        LocationPrecision.SITE_NAMED.value: Label("Yacimiento nombrado", "Named site"),
+        LocationPrecision.MUNICIPALITY.value: Label("Municipio", "Municipality"),
+    },
 }
+
+
+def label_for(member: StrEnum) -> Label:
+    return LABELS[type(member)][member.value]
 
 
 class Cited(BaseModel):

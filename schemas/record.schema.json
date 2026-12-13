@@ -71,6 +71,7 @@
         "metal",
         "glass",
         "fauna",
+        "botanical",
         "architectural",
         "other"
       ],
@@ -240,7 +241,8 @@
     "Outcome": {
       "enum": [
         "positive",
-        "negative"
+        "negative",
+        "not_stated"
       ],
       "title": "Outcome",
       "type": "string"
@@ -460,6 +462,10 @@
         "dwelling",
         "religious",
         "bridge",
+        "kiln",
+        "defence",
+        "production",
+        "mining",
         "other"
       ],
       "title": "StructureType",

@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from estratos.record import (
     LABELS,
+    label_for,
     ExcavationRecord,
     FindCategory,
     InterventionType,
@@ -214,29 +215,48 @@ def test_catalogue_link_needs_an_id_or_a_printed_url() -> None:
     assert record.catalogue is not None
 
 
-@pytest.mark.parametrize(
-    "enum",
-    [Period, InterventionType, Modality, Outcome, FindCategory, StructureType, LocationPrecision],
-)
+ALL_ENUMS: list[type[StrEnum]] = [
+    Period,
+    InterventionType,
+    Modality,
+    Outcome,
+    FindCategory,
+    StructureType,
+    LocationPrecision,
+]
+
+
+@pytest.mark.parametrize("enum", ALL_ENUMS)
 def test_every_list_value_has_both_labels(enum: type[StrEnum]) -> None:
+    assert set(LABELS[enum]) == {member.value for member in enum}
     for member in enum:
-        label = LABELS[member]
+        label = label_for(member)
         assert label.es.strip()
         assert label.en.strip()
 
 
+def test_other_members_keep_their_own_labels() -> None:
+    assert label_for(FindCategory.OTHER).es == "Otros"
+    assert label_for(StructureType.OTHER).es == "Otra"
+
+
 def test_enum_values_are_stable_ascii_identifiers() -> None:
-    for enum in (
-        Period,
-        InterventionType,
-        Modality,
-        FindCategory,
-        StructureType,
-        LocationPrecision,
-    ):
+    for enum in ALL_ENUMS:
         for member in enum:
             assert member.value.isascii()
             assert member.value == member.value.lower()
+
+
+def test_fixed_lists_keep_values_until_the_answer_key_exists() -> None:
+    assert {"kiln", "defence", "production", "mining"} <= {m.value for m in StructureType}
+    assert "botanical" in {m.value for m in FindCategory}
+    assert "not_stated" in {m.value for m in Outcome}
+
+
+def test_every_fixed_list_has_an_escape_value() -> None:
+    assert InterventionType.OTHER and Modality.OTHER
+    assert StructureType.OTHER and FindCategory.OTHER
+    assert Period.UNDETERMINED and Outcome.NOT_STATED
 
 
 def test_committed_json_schema_is_up_to_date() -> None:
