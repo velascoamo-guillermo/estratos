@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from estratos.record import (
     LABELS,
-    label_for,
     ExcavationRecord,
     FindCategory,
     InterventionType,
@@ -16,9 +15,11 @@ from estratos.record import (
     Outcome,
     Period,
     StructureType,
+    label_for,
     record_json_schema,
 )
 
+QUOTE = "cita inventada del informe"
 SCHEMA_PATH = Path(__file__).parent.parent / "schemas" / "record.schema.json"
 
 
@@ -50,7 +51,7 @@ def make_record(**overrides: object) -> dict[str, object]:
                 "date_to": 200,
                 "dates_text": "siglos I-II d.C.",
                 "page": 4,
-                "quote": "q",
+                "quote": QUOTE,
             }
         ],
         "structures": [
@@ -59,7 +60,7 @@ def make_record(**overrides: object) -> dict[str, object]:
                 "period": "roman",
                 "description": "Muro de sillares",
                 "page": 4,
-                "quote": "q",
+                "quote": QUOTE,
             }
         ],
         "finds": [
@@ -68,7 +69,7 @@ def make_record(**overrides: object) -> dict[str, object]:
                 "period": "roman",
                 "description": "Ceramica comun",
                 "page": 5,
-                "quote": "q",
+                "quote": QUOTE,
             }
         ],
         "location": {
@@ -106,22 +107,66 @@ def test_page_must_be_at_least_one_on_list_items() -> None:
         ExcavationRecord.model_validate(data)
 
 
-def test_quote_is_kept_out_of_published_output() -> None:
+def test_quote_is_required_and_kept_in_the_record() -> None:
     record = ExcavationRecord.model_validate(make_record())
     assert record.municipality.quote == "texto inventado"
-    assert "quote" not in json.dumps(record.model_dump(mode="json"))
+    assert '"quote"' in json.dumps(record.model_dump(mode="json"))
+
+
+def test_quote_is_required_everywhere() -> None:
+    data = make_record()
+    del data["municipality"]["quote"]  # type: ignore[index]
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(data)
+    periods = [{"period": "roman", "page": 2}]
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(periods=periods))
+
+
+@pytest.mark.parametrize("quote", ["", "corta", "   corta    ", "123456789  "])
+def test_quote_needs_ten_characters_after_stripping(quote: str) -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(municipality=sourced("X", quote=quote)))
+
+
+def test_quote_of_exactly_ten_characters_is_accepted() -> None:
+    ExcavationRecord.model_validate(make_record(municipality=sourced("X", quote="  1234567890 ")))
+
+
+def test_json_schema_requires_quote() -> None:
+    schema = json.loads(record_json_schema())
+    for name in ("Sourced_str_", "PeriodEntry", "Structure", "Find"):
+        definition = schema["$defs"][name]
+        assert "quote" in definition["properties"], name
+        assert "quote" in definition["required"], name
+
+
+def test_to_public_has_no_quote_anywhere() -> None:
+    data = make_record(
+        location={
+            "precision": "address",
+            "address": sourced("Calle Inventada 1", quote="direccion inventada impresa"),
+        }
+    )
+    public = ExcavationRecord.model_validate(data).to_public()
+    dumped = json.dumps(public)
+    assert "quote" not in dumped
+    assert "texto inventado" not in dumped
+    assert QUOTE not in dumped
+    assert "direccion inventada impresa" not in dumped
+    assert public["municipality"] == {"value": "Villanueva del Ejemplo", "page": 3}
 
 
 def test_period_dates_must_be_ordered() -> None:
-    periods = [{"period": "roman", "date_from": 200, "date_to": 50, "page": 4, "quote": "q"}]
+    periods = [{"period": "roman", "date_from": 200, "date_to": 50, "page": 4, "quote": QUOTE}]
     with pytest.raises(ValidationError, match="date_from"):
         ExcavationRecord.model_validate(make_record(periods=periods))
 
 
 def test_period_dates_may_be_before_common_era_and_partial() -> None:
     periods = [
-        {"period": "protohistoric", "date_from": -1500, "page": 2, "quote": "q"},
-        {"period": "islamic", "page": 2, "quote": "q"},
+        {"period": "protohistoric", "date_from": -1500, "page": 2, "quote": QUOTE},
+        {"period": "islamic", "page": 2, "quote": QUOTE},
     ]
     record = ExcavationRecord.model_validate(make_record(periods=periods))
     assert record.periods[0].date_to is None
@@ -129,8 +174,8 @@ def test_period_dates_may_be_before_common_era_and_partial() -> None:
 
 def test_a_period_is_listed_once() -> None:
     periods = [
-        {"period": "roman", "page": 2, "quote": "q"},
-        {"period": "roman", "page": 3, "quote": "q"},
+        {"period": "roman", "page": 2, "quote": QUOTE},
+        {"period": "roman", "page": 3, "quote": QUOTE},
     ]
     with pytest.raises(ValidationError, match="once"):
         ExcavationRecord.model_validate(make_record(periods=periods))

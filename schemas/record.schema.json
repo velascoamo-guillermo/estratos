@@ -37,7 +37,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -54,6 +54,7 @@
       },
       "required": [
         "page",
+        "quote",
         "category",
         "period",
         "description"
@@ -270,7 +271,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -316,6 +317,7 @@
       },
       "required": [
         "page",
+        "quote",
         "period"
       ],
       "title": "PeriodEntry",
@@ -329,7 +331,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -339,6 +341,7 @@
       },
       "required": [
         "page",
+        "quote",
         "value"
       ],
       "title": "Sourced[Modality]",
@@ -352,7 +355,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -362,6 +365,7 @@
       },
       "required": [
         "page",
+        "quote",
         "value"
       ],
       "title": "Sourced[Outcome]",
@@ -375,7 +379,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -389,6 +393,7 @@
       },
       "required": [
         "page",
+        "quote",
         "value"
       ],
       "title": "Sourced[list[InterventionType]]",
@@ -402,7 +407,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -413,6 +418,7 @@
       },
       "required": [
         "page",
+        "quote",
         "value"
       ],
       "title": "Sourced[str]",
@@ -426,7 +432,7 @@
           "type": "integer"
         },
         "quote": {
-          "default": "",
+          "minLength": 10,
           "title": "Quote",
           "type": "string"
         },
@@ -443,6 +449,7 @@
       },
       "required": [
         "page",
+        "quote",
         "type",
         "period",
         "description"

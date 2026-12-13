@@ -2,11 +2,12 @@
 
 import json
 from enum import StrEnum
-from typing import NamedTuple
+from typing import Annotated, NamedTuple, cast
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, JsonValue, StringConstraints, model_validator
 
 SUMMARY_MAX_CHARS = 600
+QUOTE_MIN_CHARS = 10
 
 
 class Label(NamedTuple):
@@ -179,11 +180,13 @@ def label_for(member: StrEnum) -> Label:
 class Cited(BaseModel):
     """A fact with its source: the 1-based page in the PDF's own order.
 
-    `quote` is the supporting text, kept for checking only and never published.
+    `quote` is the supporting text (at least 10 characters once stripped). It is kept
+    in the stored record for checking; `ExcavationRecord.to_public()` is the only
+    place quotes are removed.
     """
 
     page: int = Field(ge=1)
-    quote: str = Field(default="", exclude=True)
+    quote: Annotated[str, StringConstraints(strip_whitespace=True, min_length=QUOTE_MIN_CHARS)]
 
 
 class Sourced[T](Cited):
@@ -289,6 +292,18 @@ class ExcavationRecord(BaseModel):
         if self.outcome.value is Outcome.NEGATIVE and (self.structures or self.finds):
             raise ValueError("a negative outcome cannot list structures or finds")
         return self
+
+    def to_public(self) -> dict[str, JsonValue]:
+        """The record as published: JSON-ready, with every quote removed."""
+        return cast(dict[str, JsonValue], _without_quotes(self.model_dump(mode="json")))
+
+
+def _without_quotes(node: JsonValue) -> JsonValue:
+    if isinstance(node, dict):
+        return {key: _without_quotes(value) for key, value in node.items() if key != "quote"}
+    if isinstance(node, list):
+        return [_without_quotes(value) for value in node]
+    return node
 
 
 def record_json_schema() -> str:
