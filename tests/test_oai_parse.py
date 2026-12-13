@@ -1,4 +1,4 @@
-from estratos.oai import parse_xoai_page, parse_xoai_page_detailed
+from estratos.oai import _year, parse_xoai_page, parse_xoai_page_detailed  # pyright: ignore[reportPrivateUsage]
 from tests.conftest import fixture
 
 
@@ -46,3 +46,8 @@ def test_detailed_counts_record_without_handle_as_unparseable() -> None:
     page = parse_xoai_page_detailed(fixture("xoai_unparseable_page.xml"))
     assert page.reports == []
     assert (page.deleted, page.unparseable) == (0, 1)
+
+
+def test_year_rejects_non_ascii_digits() -> None:
+    assert _year("²") is None
+    assert _year("2005") == 2005

@@ -46,7 +46,7 @@ def _first(dc: ET.Element, *path: str) -> str | None:
 
 
 def _year(value: str | None) -> int | None:
-    return int(value) if value is not None and value.isdigit() else None
+    return int(value) if value is not None and value.isascii() and value.isdigit() else None
 
 
 def _pdfs(root: ET.Element) -> tuple[PdfFile, ...]:
