@@ -14,6 +14,7 @@ from estratos.record import (
     Modality,
     Outcome,
     Period,
+    PeriodEvidence,
     StructureType,
     label_for,
     record_json_schema,
@@ -41,7 +42,7 @@ def make_record(**overrides: object) -> dict[str, object]:
         },
         "site_names": [sourced("Villa de Prueba")],
         "municipality": sourced("Villanueva del Ejemplo"),
-        "intervention_types": sourced(["excavation"]),
+        "intervention_types": [sourced("excavation")],
         "modality": sourced("preventive"),
         "cause": sourced("Construccion de un sotano"),
         "outcome": sourced("positive"),
@@ -51,6 +52,7 @@ def make_record(**overrides: object) -> dict[str, object]:
                 "date_from": 50,
                 "date_to": 200,
                 "dates_text": "siglos I-II d.C.",
+                "evidence": "occupation",
                 "page": 4,
                 "quote": QUOTE,
             }
@@ -90,7 +92,7 @@ def make_record(**overrides: object) -> dict[str, object]:
 def test_valid_record_parses() -> None:
     record = ExcavationRecord.model_validate(make_record())
     assert record.site_names[0].value == "Villa de Prueba"
-    assert record.intervention_types.value == [InterventionType.EXCAVATION]
+    assert [i.value for i in record.intervention_types] == [InterventionType.EXCAVATION]
     assert record.periods[0].period is Period.ROMAN
 
 
@@ -119,19 +121,19 @@ def test_quote_is_required_everywhere() -> None:
     del data["municipality"]["quote"]  # type: ignore[index]
     with pytest.raises(ValidationError):
         ExcavationRecord.model_validate(data)
-    periods = [{"period": "roman", "page": 2}]
+    periods = [{"period": "roman", "evidence": "occupation", "page": 2}]
     with pytest.raises(ValidationError):
         ExcavationRecord.model_validate(make_record(periods=periods))
 
 
-@pytest.mark.parametrize("quote", ["", "corta", "   corta    ", "123456789  "])
-def test_quote_needs_ten_characters_after_stripping(quote: str) -> None:
+@pytest.mark.parametrize("quote", ["", "ab", "  ab   ", "a  "])
+def test_quote_needs_three_characters_after_stripping(quote: str) -> None:
     with pytest.raises(ValidationError):
         ExcavationRecord.model_validate(make_record(municipality=sourced("X", quote=quote)))
 
 
-def test_quote_of_exactly_ten_characters_is_accepted() -> None:
-    ExcavationRecord.model_validate(make_record(municipality=sourced("X", quote="  1234567890 ")))
+def test_quote_of_exactly_three_characters_is_accepted() -> None:
+    ExcavationRecord.model_validate(make_record(municipality=sourced("X", quote="  123 ")))
 
 
 def test_json_schema_requires_quote() -> None:
@@ -159,15 +161,30 @@ def test_to_public_has_no_quote_anywhere() -> None:
 
 
 def test_period_dates_must_be_ordered() -> None:
-    periods = [{"period": "roman", "date_from": 200, "date_to": 50, "page": 4, "quote": QUOTE}]
+    periods = [
+        {
+            "period": "roman",
+            "evidence": "occupation",
+            "date_from": 200,
+            "date_to": 50,
+            "page": 4,
+            "quote": QUOTE,
+        }
+    ]
     with pytest.raises(ValidationError, match="date_from"):
         ExcavationRecord.model_validate(make_record(periods=periods))
 
 
 def test_period_dates_may_be_before_common_era_and_partial() -> None:
     periods = [
-        {"period": "protohistoric", "date_from": -1500, "page": 2, "quote": QUOTE},
-        {"period": "islamic", "page": 2, "quote": QUOTE},
+        {
+            "period": "protohistoric",
+            "evidence": "occupation",
+            "date_from": -1500,
+            "page": 2,
+            "quote": QUOTE,
+        },
+        {"period": "islamic", "evidence": "occupation", "page": 2, "quote": QUOTE},
     ]
     record = ExcavationRecord.model_validate(make_record(periods=periods, structures=[], finds=[]))
     assert record.periods[0].date_to is None
@@ -175,8 +192,8 @@ def test_period_dates_may_be_before_common_era_and_partial() -> None:
 
 def test_a_period_is_listed_once() -> None:
     periods = [
-        {"period": "roman", "page": 2, "quote": QUOTE},
-        {"period": "roman", "page": 3, "quote": QUOTE},
+        {"period": "roman", "evidence": "occupation", "page": 2, "quote": QUOTE},
+        {"period": "roman", "evidence": "occupation", "page": 3, "quote": QUOTE},
     ]
     with pytest.raises(ValidationError, match="once"):
         ExcavationRecord.model_validate(make_record(periods=periods))
@@ -244,14 +261,14 @@ def test_negative_outcome_may_have_empty_lists() -> None:
     assert record.outcome.value is Outcome.NEGATIVE
 
 
-def test_negative_outcome_cannot_list_structures() -> None:
-    with pytest.raises(ValidationError, match="negative"):
-        ExcavationRecord.model_validate(make_record(outcome=sourced("negative")))
+def test_negative_outcome_may_list_recent_remains() -> None:
+    record = ExcavationRecord.model_validate(make_record(outcome=sourced("negative")))
+    assert record.structures and record.finds and record.periods
 
 
 def test_unknown_enum_value_is_rejected() -> None:
     with pytest.raises(ValidationError):
-        ExcavationRecord.model_validate(make_record(intervention_types=sourced(["dig"])))
+        ExcavationRecord.model_validate(make_record(intervention_types=[sourced("dig")]))
 
 
 def test_catalogue_link_needs_an_id_or_a_printed_url() -> None:
@@ -263,6 +280,7 @@ def test_catalogue_link_needs_an_id_or_a_printed_url() -> None:
 
 ALL_ENUMS: list[type[StrEnum]] = [
     Period,
+    PeriodEvidence,
     InterventionType,
     Modality,
     Outcome,
@@ -299,6 +317,16 @@ def test_fixed_lists_keep_values_until_the_answer_key_exists() -> None:
     assert "not_stated" in {m.value for m in Outcome}
 
 
+def test_new_list_values_exist() -> None:
+    assert Outcome("mixed") is Outcome.MIXED
+    assert Period("medieval_unspecified") is Period.MEDIEVAL_UNSPECIFIED
+    assert Modality("one_off") is Modality.ONE_OFF
+    for value in ("conservation", "rock_art_study", "materials_study"):
+        assert InterventionType(value)
+    assert StructureType("hearth") is StructureType.HEARTH
+    assert StructureType("floor")
+
+
 def test_every_fixed_list_has_an_escape_value() -> None:
     assert InterventionType.OTHER and Modality.OTHER
     assert StructureType.OTHER and FindCategory.OTHER
@@ -324,8 +352,8 @@ def test_two_structures_cannot_share_type_and_period() -> None:
 
 def test_structures_of_same_type_in_different_periods_are_fine() -> None:
     periods = [
-        {"period": "roman", "page": 4, "quote": QUOTE},
-        {"period": "islamic", "page": 4, "quote": QUOTE},
+        {"period": "roman", "evidence": "occupation", "page": 4, "quote": QUOTE},
+        {"period": "islamic", "evidence": "occupation", "page": 4, "quote": QUOTE},
     ]
     structures = [_item("type", "wall", "roman"), _item("type", "wall", "islamic")]
     record = ExcavationRecord.model_validate(make_record(periods=periods, structures=structures))
@@ -366,25 +394,38 @@ def test_committed_json_schema_is_up_to_date() -> None:
     assert SCHEMA_PATH.read_text(encoding="utf-8") == record_json_schema()
 
 
-def test_techniques_are_a_list_and_may_combine() -> None:
+def test_techniques_are_cited_one_by_one_and_may_combine() -> None:
     record = ExcavationRecord.model_validate(
-        make_record(intervention_types=sourced(["survey", "excavation"]))
+        make_record(
+            intervention_types=[
+                sourced("survey", page=2, quote="prospeccion"),
+                sourced("excavation", page=5, quote="excavacion"),
+            ]
+        )
     )
-    assert record.intervention_types.value == [
+    assert [i.value for i in record.intervention_types] == [
         InterventionType.SURVEY,
         InterventionType.EXCAVATION,
     ]
+    assert record.intervention_types[1].page == 5
 
 
 def test_techniques_cannot_be_empty() -> None:
     with pytest.raises(ValidationError):
-        ExcavationRecord.model_validate(make_record(intervention_types=sourced([])))
+        ExcavationRecord.model_validate(make_record(intervention_types=[]))
 
 
 def test_techniques_cannot_repeat() -> None:
     with pytest.raises(ValidationError, match="duplicate"):
         ExcavationRecord.model_validate(
-            make_record(intervention_types=sourced(["survey", "survey"]))
+            make_record(intervention_types=[sourced("survey"), sourced("survey", page=4)])
+        )
+
+
+def test_technique_items_need_a_quote() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(
+            make_record(intervention_types=[{"value": "survey", "page": 2}])
         )
 
 
@@ -411,3 +452,64 @@ def test_form_doc_has_coding_rules_and_no_stale_counts() -> None:
     assert "`intervention_type`" not in doc
     assert "not yet valid" in doc
     assert " of 10" not in doc
+
+
+def test_period_evidence_is_required_and_fixed() -> None:
+    record = ExcavationRecord.model_validate(make_record())
+    assert record.periods[0].evidence is PeriodEvidence.OCCUPATION
+    assert PeriodEvidence("finds_only") is PeriodEvidence.FINDS_ONLY
+    for bad in (None, "surface"):
+        entry: dict[str, object] = {"period": "roman", "page": 2, "quote": QUOTE, "evidence": bad}
+        with pytest.raises(ValidationError):
+            ExcavationRecord.model_validate(make_record(periods=[entry], structures=[], finds=[]))
+    missing: dict[str, object] = {"period": "roman", "page": 2, "quote": QUOTE}
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(periods=[missing], structures=[], finds=[]))
+
+
+def test_structure_individuals_is_optional_and_at_least_one() -> None:
+    ok = [_item("type", "burial", "roman", count=3, individuals=5)]
+    record = ExcavationRecord.model_validate(make_record(structures=ok))
+    assert record.structures[0].individuals == 5
+    assert ExcavationRecord.model_validate(make_record()).structures[0].individuals is None
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(
+            make_record(structures=[_item("type", "burial", "roman", individuals=0)])
+        )
+
+
+def _years(start: int, end: int) -> dict[str, object]:
+    return {"start": start, "end": end, "page": 2, "quote": "campana de 1998"}
+
+
+def test_fieldwork_years_are_optional_cited_and_ordered() -> None:
+    assert ExcavationRecord.model_validate(make_record()).fieldwork_years is None
+    record = ExcavationRecord.model_validate(make_record(fieldwork_years=_years(1998, 1999)))
+    assert record.fieldwork_years is not None
+    assert (record.fieldwork_years.start, record.fieldwork_years.end) == (1998, 1999)
+    assert record.fieldwork_years.page == 2
+    ExcavationRecord.model_validate(make_record(fieldwork_years=_years(1900, 2100)))
+    for start, end in ((1999, 1998), (1899, 1900), (2000, 2101)):
+        with pytest.raises(ValidationError):
+            ExcavationRecord.model_validate(make_record(fieldwork_years=_years(start, end)))
+    no_quote = {"start": 1998, "end": 1998, "page": 2}
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(fieldwork_years=no_quote))
+
+
+def test_to_public_drops_quotes_from_techniques_and_fieldwork_years() -> None:
+    public = ExcavationRecord.model_validate(
+        make_record(fieldwork_years=_years(1998, 1998))
+    ).to_public()
+    assert "quote" not in json.dumps(public)
+    assert public["fieldwork_years"] == {"start": 1998, "end": 1998, "page": 2}
+
+
+def test_form_doc_covers_the_new_rules() -> None:
+    doc = DOC_PATH.read_text(encoding="utf-8")
+    assert "## Deliberately not captured" in doc
+    assert "fieldwork_years" in doc
+    assert "evidence" in doc
+    assert "at least 3 characters" in doc
+    assert "at least 10" not in doc
+    assert "Pending analyses" in doc

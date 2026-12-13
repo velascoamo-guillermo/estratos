@@ -29,6 +29,41 @@
       "title": "CatalogueLink",
       "type": "object"
     },
+    "FieldworkYears": {
+      "description": "The years the report prints for the fieldwork (not the repository's campaign year).",
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "start": {
+          "maximum": 2100,
+          "minimum": 1900,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "maximum": 2100,
+          "minimum": 1900,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "start",
+        "end"
+      ],
+      "title": "FieldworkYears",
+      "type": "object"
+    },
     "Find": {
       "properties": {
         "page": {
@@ -37,7 +72,7 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
@@ -152,6 +187,9 @@
         "survey",
         "monitoring",
         "building_analysis",
+        "conservation",
+        "rock_art_study",
+        "materials_study",
         "other"
       ],
       "title": "InterventionType",
@@ -234,6 +272,7 @@
         "preventive",
         "urgent",
         "systematic",
+        "one_off",
         "other"
       ],
       "title": "Modality",
@@ -243,6 +282,7 @@
       "enum": [
         "positive",
         "negative",
+        "mixed",
         "not_stated"
       ],
       "title": "Outcome",
@@ -256,6 +296,7 @@
         "late_antique",
         "islamic",
         "medieval_christian",
+        "medieval_unspecified",
         "modern",
         "contemporary",
         "undetermined"
@@ -271,12 +312,15 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
         "period": {
           "$ref": "#/$defs/Period"
+        },
+        "evidence": {
+          "$ref": "#/$defs/PeriodEvidence"
         },
         "date_from": {
           "anyOf": [
@@ -318,9 +362,42 @@
       "required": [
         "page",
         "quote",
-        "period"
+        "period",
+        "evidence"
       ],
       "title": "PeriodEntry",
+      "type": "object"
+    },
+    "PeriodEvidence": {
+      "enum": [
+        "occupation",
+        "finds_only"
+      ],
+      "title": "PeriodEvidence",
+      "type": "string"
+    },
+    "Sourced_InterventionType_": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/InterventionType"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "value"
+      ],
+      "title": "Sourced[InterventionType]",
       "type": "object"
     },
     "Sourced_Modality_": {
@@ -331,7 +408,7 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
@@ -355,7 +432,7 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
@@ -371,34 +448,6 @@
       "title": "Sourced[Outcome]",
       "type": "object"
     },
-    "Sourced_list_InterventionType__": {
-      "properties": {
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "quote": {
-          "minLength": 10,
-          "title": "Quote",
-          "type": "string"
-        },
-        "value": {
-          "items": {
-            "$ref": "#/$defs/InterventionType"
-          },
-          "title": "Value",
-          "type": "array"
-        }
-      },
-      "required": [
-        "page",
-        "quote",
-        "value"
-      ],
-      "title": "Sourced[list[InterventionType]]",
-      "type": "object"
-    },
     "Sourced_str_": {
       "properties": {
         "page": {
@@ -407,7 +456,7 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
@@ -432,7 +481,7 @@
           "type": "integer"
         },
         "quote": {
-          "minLength": 10,
+          "minLength": 3,
           "title": "Quote",
           "type": "string"
         },
@@ -458,6 +507,19 @@
           ],
           "default": null,
           "title": "Count"
+        },
+        "individuals": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Individuals"
         }
       },
       "required": [
@@ -474,6 +536,7 @@
       "enum": [
         "wall",
         "floor",
+        "hearth",
         "burial",
         "well_or_cistern",
         "pit",
@@ -507,8 +570,24 @@
     "municipality": {
       "$ref": "#/$defs/Sourced_str_"
     },
+    "fieldwork_years": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FieldworkYears"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "intervention_types": {
-      "$ref": "#/$defs/Sourced_list_InterventionType__"
+      "items": {
+        "$ref": "#/$defs/Sourced_InterventionType_"
+      },
+      "minItems": 1,
+      "title": "Intervention Types",
+      "type": "array"
     },
     "modality": {
       "anyOf": [

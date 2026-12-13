@@ -95,8 +95,9 @@ Fields **(call, to be refined against 10 real reports before the form is frozen)
 
 - Identity: AAA identifier, handle URL, title, authors, campaign year, publication year (from metadata, not extracted).
 - Site name or names; municipality; address or plot when urban.
-- Techniques (a list: excavation, survey, monitoring, building analysis, other) and modality (preventive, urgent, systematic, other) are separate fields, with the stated cause. Outcome (positive, negative, not stated) says whether remains were found. (revised 2026-12-13 after the form freeze)
-- Periods present, from a fixed list (Prehistoric, Protohistoric/Iberian, Roman, Late Antique, Islamic, Medieval Christian, Modern, Contemporary), each with any dates the report gives.
+- Techniques (a list: excavation, survey, monitoring, building analysis, other) and modality (preventive, urgent, systematic, other) are separate fields, with the stated cause. Outcome (positive, negative, mixed, not stated) is the report's own verdict on whether remains were documented; `mixed` only when the report itself gives both results for different zones. Techniques are cited one by one. (revised 2026-12-13 after the form freeze)
+- Periods present, from a fixed list (Prehistoric, Protohistoric/Iberian, Roman, Late Antique, Islamic, Medieval Christian, Modern, Contemporary), each with any dates the report gives and whether the period is evidenced by occupation or by finds only. (revised 2026-12-13 after the form freeze)
+- Fieldwork years: the years the report prints for the fieldwork, cited; they can differ from the repository's campaign year. (revised 2026-12-13 after the form freeze)
 - Structures found (type, period, short description).
 - Finds, by category (ceramics, coins, inscriptions, human remains, and so on) with period.
 - Location: coordinates when the report prints them; otherwise geocoded from the address; otherwise the municipality centre. A precision level says which.

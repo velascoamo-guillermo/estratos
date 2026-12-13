@@ -10,7 +10,7 @@ One record per excavation (intervention). A multi-site survey report is one reco
 
 ## How a field carries its source
 
-Every extracted field holds its value plus `page` (1-based, the PDF's own page order, so a cover page counts) and `quote`, a short supporting text (required, at least 10 characters after stripping). `quote` is kept in the stored record and in the JSON Schema; `ExcavationRecord.to_public()` is the only place quotes are removed. Identity fields come from repository metadata and are not wrapped. List items (periods, structures, finds) carry one `page` and `quote` each.
+Every extracted field holds its value plus `page` (1-based, the PDF's own page order, so a cover page counts) and `quote`, a short supporting text (required, at least 3 characters after stripping: some values are printed as one short word). `quote` is kept in the stored record and in the JSON Schema; `ExcavationRecord.to_public()` is the only place quotes are removed. Identity fields come from repository metadata and are not wrapped. List items (techniques, periods, structures, finds) carry one `page` and `quote` each.
 
 ## Fields
 
@@ -19,18 +19,19 @@ Every extracted field holds its value plus `page` (1-based, the PDF's own page o
 | `identity` | metadata, unwrapped | AAA id (may be absent), handle, handle URL, title, authors, campaign year, publication year |
 | `site_names` | 1 or more, sourced text | Names the report uses for what was investigated: a site, a plot, a building, a cave, a project area. At least one. |
 | `municipality` | sourced text | Where the work took place. Checked against the metadata. |
-| `intervention_types` | sourced, list of fixed-list values | Techniques used: non-empty, no duplicates (e.g. a survey and an excavation) |
+| `fieldwork_years` | optional, cited | `start` and `end` (integers, 1900 to 2100, start not after end): the years the report prints for the fieldwork. `campaign_year` in `identity` stays the repository's value; the two can differ. |
+| `intervention_types` | non-empty list of cited items | Techniques used, each with its own `value`, `page` and `quote`; unique by value (e.g. a survey and an excavation) |
 | `modality` | sourced, one fixed-list value, optional | Legal or administrative frame of the work |
 | `cause` | sourced text, optional | Why the work was done, as stated, in Spanish |
-| `outcome` | sourced, fixed list | `positive`, `negative` (no archaeological remains) or `not_stated` |
-| `periods` | list | Periods found on site, each once, with optional `date_from`/`date_to` (integer years, negative for BC) and `dates_text` as printed |
-| `structures` | list | `type`, `period`, short Spanish `description`, optional `count` (integer >= 1, e.g. number of graves; not scored) |
+| `outcome` | sourced, fixed list | `positive`, `negative`, `mixed` or `not_stated` |
+| `periods` | list | Periods found on site, each once, with `evidence` (`occupation` or `finds_only`; not scored) and optional `date_from`/`date_to` (integer years, negative for BC) and `dates_text` as printed |
+| `structures` | list | `type`, `period`, short Spanish `description`, optional `count` and `individuals` (integers >= 1; for burials `count` is the number of graves and `individuals` the number of people, when the report prints them; neither is scored) |
 | `finds` | list | `category`, `period`, short Spanish `description` |
 | `location` | object | `lat`/`lon` (WGS84, optional, both or neither), `precision`, `printed_coordinates` (as printed, sourced), `address` (sourced) |
 | `catalogue` | optional | `iaph_id` (matched later) and/or `iaph_url` (printed in the report, sourced). At least one when present. |
 | `summary` | text, 1 to 600 characters | Two neutral sentences written from the extracted fields |
 
-Validation rules: page at least 1; quote at least 10 characters; `date_from` not after `date_to`; each period listed once; at least one technique, none repeated; no two structures share (type, period) and no two finds share (category, period); every period used by a structure or find is also in `periods`; lat in [-90, 90], lon in [-180, 180], given together; `printed_coordinates` precision needs the printed text; `address` precision needs an address; a `negative` outcome lists no structures or finds; at least one site name; summary length cap.
+Validation rules: page at least 1; quote at least 3 characters; `fieldwork_years` start not after end; `date_from` not after `date_to`; each period listed once; at least one technique item, none repeated by value; no two structures share (type, period) and no two finds share (category, period); every period used by a structure or find is also in `periods`; lat in [-90, 90], lon in [-180, 180], given together; `printed_coordinates` precision needs the printed text; `address` precision needs an address; at least one site name; summary length cap.
 
 Scoring matches list items on (type or category, period). Several things of the same kind and period are therefore one item, and its description covers them (use `count` for structures when a number is stated).
 
@@ -38,17 +39,19 @@ Scoring matches list items on (type or category, period). Several things of the 
 
 Values are stable ASCII identifiers. Spanish and English labels live in `LABELS`, keyed by enum class and value (read with `label_for`); a test checks every value has both. Every list has an escape value (`other`, `undetermined` for periods, `not_stated` for outcome); location precision needs none because `municipality` is the floor.
 
-Periods (matching key for structures, finds and periods): `prehistoric`, `protohistoric` (Protohistoria / Ibérico), `roman`, `late_antique`, `islamic`, `medieval_christian`, `modern`, `contemporary`, `undetermined`.
+Periods (matching key for structures, finds and periods): `prehistoric`, `protohistoric` (Protohistoria / Ibérico), `roman`, `late_antique`, `islamic`, `medieval_christian`, `medieval_unspecified` (material the report calls only "medieval"), `modern`, `contemporary`, `undetermined`.
 
-Techniques (`intervention_types`): `excavation` (includes test pits), `survey`, `monitoring` (earthworks), `building_analysis` (analysis of standing structures), `other`.
+Techniques (`intervention_types`): `excavation` (includes test pits), `survey`, `monitoring` (earthworks), `building_analysis` (analysis of standing structures), `conservation` (consolidation, cleaning or restoration of structures), `rock_art_study`, `materials_study`, `other`.
 
-Modality: `preventive`, `urgent`, `systematic`, `other`.
+Modality: `preventive`, `urgent`, `systematic`, `one_off` (the regulation's "actividad puntual"), `other`.
 
-Outcome: `positive`, `negative`, `not_stated`.
+Outcome: `positive`, `negative`, `mixed`, `not_stated`.
+
+Period evidence: `occupation` (structures, levels or deposits of that period), `finds_only` (only loose, surface or residual material).
 
 Find categories: `ceramics`, `coins`, `inscriptions`, `human_remains`, `lithics`, `metal`, `glass`, `fauna`, `botanical` (seeds, charred cereal, wood), `architectural`, `other`.
 
-Structure types: `wall` (wall or foundation), `floor` (pavement or mosaic), `burial`, `well_or_cistern`, `pit` (pit, silo or refuse pit), `road`, `water_works` (channel or aqueduct), `dwelling`, `religious`, `bridge`, `kiln`, `defence`, `production` (industrial or artisanal installations other than kilns), `mining`, `other`.
+Structure types: `wall` (wall or foundation), `floor` (floors, pavements and mosaics), `hearth`, `burial`, `well_or_cistern`, `pit` (pit, silo or refuse pit), `road`, `water_works` (channel or aqueduct), `dwelling`, `religious`, `bridge`, `kiln`, `defence`, `production` (industrial or artisanal installations other than kilns), `mining`, `other`.
 
 The lists are deliberately not pruned on a 10-report sample. Pruning is deferred until the 30-report answer key exists.
 
@@ -67,11 +70,40 @@ Location precision: `printed_coordinates`, `address`, `site_named`, `municipalit
 - Modern: 1492 to 1808.
 - Contemporary: 1808 onwards.
 
-**Site names.** Scoring compares names after lower-casing and removing accents and punctuation. A record matches when at least one name matches.
+**Outcome.** The report's own verdict on whether archaeological remains were documented, not whether a research question was answered. `mixed` only when the report itself states a positive result for some zones or plots and a negative one for others. A negative record may still list recent remains the report describes.
+
+**Periods.** Each entry has `evidence`: `occupation` or `finds_only`. A period the report says was not occupied but whose sherds appear is `finds_only`. Periods mentioned only as historical background, from earlier campaigns or from neighbouring plots are not recorded. Geological or natural strata are not periods. Use the report's own period label, except when the report's own dates contradict that label under the boundaries above; then the dates win (reports sometimes write "modern" meaning recent). Material the report calls only "medieval" is `medieval_unspecified`.
+
+**Dates.** Century N is coded (N-1)*100+1 to N*100. "Early", "mid" or "end of" a century is coded as the whole century and the wording is kept in `dates_text`. "Not before" sets only `date_from`. A structure dated only relative to another is `undetermined`. Coordinates are kept exactly as printed; `lat` and `lon` are filled only by the later locating step, never by the coder.
+
+**Techniques.** Cite each technique separately. Mechanical removal of recent fill before hand excavation is part of `excavation`, not `monitoring`.
+
+**Structures.** A cesspit is a `pit`. An ossuary is a `burial`. Later trenches and intrusions that cut the remains are not structures. The same monument with phases in several periods is one item per period. When the author offers alternative attributions, record the one the author prefers. Counts are only the report's printed totals for this intervention, never the coder's own tally.
+
+**Finds.** Modern rubbish and building rubble are not finds. Wall plaster and render belong in the wall's description. Worked wood goes under `botanical`. Stated absences are not recorded.
+
+**Site names.** `site_names` holds whatever the report uses to name the place of the intervention. When it has no other name, a planning-unit identifier or street address is the name and also goes in `address`. A tentative identification with a historical place is not a site name. Scoring compares names after lower-casing and removing accents and punctuation. A record matches when at least one name matches.
 
 **Location precision.** `printed_coordinates` when the report prints coordinates; `address` when it gives a street address, a cadastral plot or a planning-unit identifier; `site_named` when only a named site or place is given; `municipality` otherwise. A multi-site survey record is located at `municipality`.
 
-**Modality.** Use the report's own word (urgent, preventive, systematic); `other` only when it states none.
+**Modality.** Use the report's own word (urgent, preventive, systematic, one-off); `other` when the report states a modality outside the list or none at all.
+
+## Deliberately not captured
+
+The record is an index to the report, not a replacement for it. These are left out on purpose.
+
+- Per-grave and anthropological detail: the report holds it; only the grave and individual counts are indexed.
+- Dimensions and elevations: measurements are read in the report itself.
+- Room functions: interpretation inside a building is too variable to score.
+- Sub-phases inside a period: the period is the matching key.
+- Destruction or abandonment events: they describe a sequence, not what was found.
+- Per-sector or per-objective results: the record gives one result per intervention.
+- Residual marking of single finds: `finds_only` at period level is the only such marker.
+- Pending analyses: they are not results yet.
+- Recommendations and conservation measures: advice is not a finding.
+- Legal protection and file codes: administrative, not archaeological.
+- Results from earlier campaigns or neighbouring plots: they belong to other records.
+- Survey coverage: the area walked is read in the report.
 
 ## Decisions
 

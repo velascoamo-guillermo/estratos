@@ -7,7 +7,7 @@ from typing import Annotated, NamedTuple, cast
 from pydantic import BaseModel, Field, JsonValue, StringConstraints, model_validator
 
 SUMMARY_MAX_CHARS = 600
-QUOTE_MIN_CHARS = 10
+QUOTE_MIN_CHARS = 3
 
 
 class Label(NamedTuple):
@@ -22,9 +22,15 @@ class Period(StrEnum):
     LATE_ANTIQUE = "late_antique"
     ISLAMIC = "islamic"
     MEDIEVAL_CHRISTIAN = "medieval_christian"
+    MEDIEVAL_UNSPECIFIED = "medieval_unspecified"
     MODERN = "modern"
     CONTEMPORARY = "contemporary"
     UNDETERMINED = "undetermined"
+
+
+class PeriodEvidence(StrEnum):
+    OCCUPATION = "occupation"
+    FINDS_ONLY = "finds_only"
 
 
 class InterventionType(StrEnum):
@@ -32,6 +38,9 @@ class InterventionType(StrEnum):
     SURVEY = "survey"
     MONITORING = "monitoring"
     BUILDING_ANALYSIS = "building_analysis"
+    CONSERVATION = "conservation"
+    ROCK_ART_STUDY = "rock_art_study"
+    MATERIALS_STUDY = "materials_study"
     OTHER = "other"
 
 
@@ -39,12 +48,14 @@ class Modality(StrEnum):
     PREVENTIVE = "preventive"
     URGENT = "urgent"
     SYSTEMATIC = "systematic"
+    ONE_OFF = "one_off"
     OTHER = "other"
 
 
 class Outcome(StrEnum):
     POSITIVE = "positive"
     NEGATIVE = "negative"
+    MIXED = "mixed"
     NOT_STATED = "not_stated"
 
 
@@ -65,6 +76,7 @@ class FindCategory(StrEnum):
 class StructureType(StrEnum):
     WALL = "wall"
     FLOOR = "floor"
+    HEARTH = "hearth"
     BURIAL = "burial"
     WELL_OR_CISTERN = "well_or_cistern"
     PIT = "pit"
@@ -95,6 +107,9 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
         Period.LATE_ANTIQUE.value: Label("Antigüedad tardía", "Late Antique"),
         Period.ISLAMIC.value: Label("Islámico", "Islamic"),
         Period.MEDIEVAL_CHRISTIAN.value: Label("Medieval cristiano", "Medieval Christian"),
+        Period.MEDIEVAL_UNSPECIFIED.value: Label(
+            "Medieval sin especificar", "Medieval, unspecified"
+        ),
         Period.MODERN.value: Label("Moderno", "Modern"),
         Period.CONTEMPORARY.value: Label("Contemporáneo", "Contemporary"),
         Period.UNDETERMINED.value: Label("Indeterminado", "Undetermined"),
@@ -110,17 +125,25 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
         InterventionType.BUILDING_ANALYSIS.value: Label(
             "Análisis de estructuras en pie", "Analysis of standing structures"
         ),
+        InterventionType.CONSERVATION.value: Label(
+            "Conservación (consolidación, limpieza o restauración)",
+            "Conservation (consolidation, cleaning or restoration)",
+        ),
+        InterventionType.ROCK_ART_STUDY.value: Label("Estudio de arte rupestre", "Rock art study"),
+        InterventionType.MATERIALS_STUDY.value: Label("Estudio de materiales", "Materials study"),
         InterventionType.OTHER.value: Label("Otra", "Other"),
     },
     Modality: {
         Modality.PREVENTIVE.value: Label("Preventiva", "Preventive"),
         Modality.URGENT.value: Label("De urgencia", "Urgent"),
         Modality.SYSTEMATIC.value: Label("Sistemática / de investigación", "Systematic / research"),
+        Modality.ONE_OFF.value: Label("Actividad puntual", "One-off activity"),
         Modality.OTHER.value: Label("Otra", "Other"),
     },
     Outcome: {
         Outcome.POSITIVE.value: Label("Positivo", "Positive"),
         Outcome.NEGATIVE.value: Label("Negativo (sin restos)", "Negative (no remains)"),
+        Outcome.MIXED.value: Label("Mixto (positivo y negativo)", "Mixed (positive and negative)"),
         Outcome.NOT_STATED.value: Label("No indicado", "Not stated"),
     },
     FindCategory: {
@@ -146,6 +169,7 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
             "Muro, cimentación o defensa", "Wall, foundation or defence"
         ),
         StructureType.FLOOR.value: Label("Pavimento o mosaico", "Floor or mosaic"),
+        StructureType.HEARTH.value: Label("Hogar", "Hearth"),
         StructureType.BURIAL.value: Label("Enterramiento", "Burial"),
         StructureType.WELL_OR_CISTERN.value: Label("Pozo, aljibe o cisterna", "Well or cistern"),
         StructureType.PIT.value: Label("Fosa, silo o basurero", "Pit, silo or refuse pit"),
@@ -161,6 +185,10 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
             "Instalación productiva (no horno)", "Production installation (not a kiln)"
         ),
         StructureType.MINING.value: Label("Minería", "Mining"),
+    },
+    PeriodEvidence: {
+        PeriodEvidence.OCCUPATION.value: Label("Ocupación", "Occupation"),
+        PeriodEvidence.FINDS_ONLY.value: Label("Solo materiales", "Finds only"),
     },
     LocationPrecision: {
         LocationPrecision.PRINTED_COORDINATES.value: Label(
@@ -180,7 +208,7 @@ def label_for(member: StrEnum) -> Label:
 class Cited(BaseModel):
     """A fact with its source: the 1-based page in the PDF's own order.
 
-    `quote` is the supporting text (at least 10 characters once stripped). It is kept
+    `quote` is the supporting text (at least 3 characters once stripped). It is kept
     in the stored record for checking; `ExcavationRecord.to_public()` is the only
     place quotes are removed.
     """
@@ -191,6 +219,19 @@ class Cited(BaseModel):
 
 class Sourced[T](Cited):
     value: T
+
+
+class FieldworkYears(Cited):
+    """The years the report prints for the fieldwork (not the repository's campaign year)."""
+
+    start: int = Field(ge=1900, le=2100)
+    end: int = Field(ge=1900, le=2100)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "FieldworkYears":
+        if self.start > self.end:
+            raise ValueError("start must not be after end")
+        return self
 
 
 class Identity(BaseModel):
@@ -205,6 +246,7 @@ class Identity(BaseModel):
 
 class PeriodEntry(Cited):
     period: Period
+    evidence: PeriodEvidence
     date_from: int | None = None
     date_to: int | None = None
     dates_text: str | None = None
@@ -225,6 +267,7 @@ class Structure(Cited):
     period: Period
     description: str
     count: int | None = Field(default=None, ge=1)
+    individuals: int | None = Field(default=None, ge=1)
 
 
 class Find(Cited):
@@ -269,7 +312,8 @@ class ExcavationRecord(BaseModel):
     identity: Identity
     site_names: list[Sourced[str]] = Field(min_length=1)
     municipality: Sourced[str]
-    intervention_types: Sourced[list[InterventionType]]
+    fieldwork_years: FieldworkYears | None = None
+    intervention_types: list[Sourced[InterventionType]] = Field(min_length=1)
     modality: Sourced[Modality] | None = None
     cause: Sourced[str] | None = None
     outcome: Sourced[Outcome]
@@ -282,9 +326,7 @@ class ExcavationRecord(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> "ExcavationRecord":
-        techniques = self.intervention_types.value
-        if not techniques:
-            raise ValueError("at least one intervention type is required")
+        techniques = [item.value for item in self.intervention_types]
         if len(techniques) != len(set(techniques)):
             raise ValueError("intervention types must not contain duplicates")
         seen = [entry.period for entry in self.periods]
@@ -299,8 +341,6 @@ class ExcavationRecord(BaseModel):
         used = {item.period for item in self.structures} | {item.period for item in self.finds}
         if not used <= set(seen):
             raise ValueError("every period used by a structure or find must be listed in periods")
-        if self.outcome.value is Outcome.NEGATIVE and (self.structures or self.finds):
-            raise ValueError("a negative outcome cannot list structures or finds")
         return self
 
     def to_public(self) -> dict[str, JsonValue]:
