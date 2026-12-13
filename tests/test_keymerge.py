@@ -11,6 +11,7 @@ from estratos.keymerge import (
     AssembleError,
     Comparison,
     Decision,
+    FieldDiff,
     assemble,
     compare,
     load_draft,
@@ -123,6 +124,24 @@ def test_period_evidence_only_difference() -> None:
     c = compare(rec(), rec(b_side))
     assert status_of(c, "period:roman") == "differ"
     assert status_of(c, "period:islamic") == "agree"
+
+
+def test_period_date_only_difference() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["periods"] = [
+            item(period="roman", evidence="occupation", date_from=60, date_to=200),
+            item(period="islamic", evidence="finds_only"),
+        ]
+
+    c = compare(rec(), rec(b_side))
+    assert status_of(c, "period:roman") == "differ"
+
+
+def test_single_value_ignores_page_and_quote() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Villanueva del Ejemplo", page=9, quote="otra cita")
+
+    assert status_of(compare(rec(), rec(b_side)), "municipality") == "agree"
 
 
 def test_free_text_never_a_disagreement() -> None:
@@ -240,11 +259,43 @@ def test_edited_requires_value_and_unknown_key_rejected() -> None:
 
 def test_dropping_a_period_still_used_raises_clear_error() -> None:
     def b_side(d: dict[str, object]) -> None:
-        d["periods"] = [item(period="roman", evidence="finds_only", date_from=50, date_to=200)]
+        d["periods"] = [item(period="roman", evidence="occupation", date_from=50, date_to=200)]
         d["structures"] = [item(type="wall", period="roman", description="Muro")]
 
-    with pytest.raises(AssembleError, match="islamic"):
-        assemble(rec(), rec(b_side), [dec("period:roman", "a"), dec("period:islamic", "drop")])
+    # every unit is decided, so only the dropped-period check can raise
+    with pytest.raises(AssembleError, match="is not kept but"):
+        assemble(
+            rec(),
+            rec(b_side),
+            [dec("period:islamic", "drop"), dec("structure:pit/islamic", "a")],
+        )
+
+
+def test_assemble_rejects_different_reports() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["identity"]["handle"] = "9/9"  # type: ignore[index]
+
+    with pytest.raises(AssembleError, match="different reports"):
+        assemble(rec(), rec(b_side), [])
+
+
+def test_compare_rejects_different_reports() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["identity"]["handle"] = "9/9"  # type: ignore[index]
+
+    with pytest.raises(ValueError, match="different reports"):
+        compare(rec(), rec(b_side))
+
+
+def test_two_decisions_for_one_unit_rejected() -> None:
+    with pytest.raises(AssembleError, match="two decisions"):
+        assemble(rec(), rec(), [dec("outcome", "a"), dec("outcome", "b")])
+
+
+def test_edited_item_must_keep_its_unit_key() -> None:
+    edited = item(period="islamic", evidence="occupation")
+    with pytest.raises(AssembleError, match="no longer matches"):
+        assemble(rec(), rec(), [dec("period:roman", "edited", edited=edited)])
 
 
 def test_assemble_invalid_result_is_an_assemble_error() -> None:
@@ -284,12 +335,12 @@ def test_shared_error_arithmetic() -> None:
     n_agreed = n_units - 1
     decisions = {
         "r1": [
-            dec("outcome", "a", checked_in_full=True, draft_error="both"),
-            dec("period:roman", "a", checked_in_full=True, draft_error="a"),
-            dec("municipality", "a", checked_in_full=True, draft_error="b"),
+            dec("outcome", "a", draft_error="both"),
+            dec("period:roman", "a", draft_error="a"),
+            dec("municipality", "a", draft_error="b"),
         ]
     }
-    stats = shared_error_rate([c], decisions)
+    stats = shared_error_rate([c], decisions, {"r1"})
     assert stats.units == n_units
     assert stats.agreed == n_agreed
     assert stats.shared_errors == 1
@@ -302,30 +353,41 @@ def test_shared_error_arithmetic() -> None:
 
 def test_shared_error_ignores_reports_not_checked_in_full() -> None:
     c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
-    decisions = {"r1": [dec("outcome", "a", checked_in_full=False, draft_error="both")]}
-    stats = shared_error_rate([c], decisions)
+    decisions = {"r1": [dec("outcome", "a", draft_error="both")]}
+    stats = shared_error_rate([c], decisions, set())
     assert stats.units == 0 and stats.agreed == 0 and stats.rate == 0.0
     assert stats.trusted is False
 
 
-def test_shared_error_mixed_flags_rejected() -> None:
+def test_fully_checked_report_without_decisions_counts() -> None:
     c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
-    decisions = {
-        "r1": [
-            dec("outcome", "a", checked_in_full=True),
-            dec("modality", "a", checked_in_full=False),
-        ]
-    }
-    with pytest.raises(ValueError, match="r1"):
-        shared_error_rate([c], decisions)
+    stats = shared_error_rate([c], {}, {"r1"})
+    assert stats.units == len(c.diffs) and stats.agreed == len(c.diffs)
+    assert stats.shared_errors == 0 and stats.trusted is True
+
+
+def test_shared_error_unknown_decision_key_rejected() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    with pytest.raises(ValueError, match="no.such"):
+        shared_error_rate([c], {"r1": [dec("no.such", "a", draft_error="both")]}, {"r1"})
 
 
 def test_trusted_false_above_threshold() -> None:
     c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
-    ds = [dec(d.key, "a", checked_in_full=True, draft_error="both") for d in c.diffs[:4]]
-    ds += [dec(d.key, "a", checked_in_full=True) for d in c.diffs[4:]]
-    stats = shared_error_rate([c], {"r1": ds})
+    ds = [dec(d.key, "a", draft_error="both") for d in c.diffs[:4]]
+    ds += [dec(d.key, "a") for d in c.diffs[4:]]
+    stats = shared_error_rate([c], {"r1": ds}, {"r1"})
     assert stats.rate > SHARED_ERROR_THRESHOLD and stats.trusted is False
+
+
+def test_trusted_at_exactly_the_threshold() -> None:
+    diffs = [
+        FieldDiff(key=f"technique:k{i}", group="techniques", status="agree", a=None, b=None)
+        for i in range(20)
+    ]
+    c = Comparison(handle="r1", diffs=diffs)
+    stats = shared_error_rate([c], {"r1": [dec("technique:k0", "a", draft_error="both")]}, {"r1"})
+    assert stats.rate == SHARED_ERROR_THRESHOLD and stats.trusted is True
 
 
 def test_public_key_has_no_quote() -> None:
@@ -409,3 +471,33 @@ def test_technique_agrees_whatever_the_page_or_quote() -> None:
         ]
 
     assert status_of(compare(rec(), rec(b_side)), "technique:excavation") == "agree"
+
+
+def test_cli_fails_when_drafts_are_of_different_reports(tmp_path: Path) -> None:
+    drafts, split = _setup(tmp_path, ["9/1"])
+
+    def other(d: dict[str, object]) -> None:
+        d["identity"]["handle"] = "9/9"  # type: ignore[index]
+
+    _write_form(drafts / "b" / "9_1.json", other)
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 1
+    assert "different reports" in result.output and "Traceback" not in result.output
+
+
+def test_cli_missing_split_file(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app, ["key-compare", "--drafts", str(tmp_path), "--split", str(tmp_path / "none.json")]
+    )
+    assert result.exit_code == 1
+    assert "split" in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_cli_split_without_heldout(tmp_path: Path) -> None:
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"dev": ["9/1"]}))
+    result = runner.invoke(app, ["key-compare", "--drafts", str(tmp_path), "--split", str(split)])
+    assert result.exit_code == 1
+    assert "heldout" in result.output
+    assert isinstance(result.exception, SystemExit)

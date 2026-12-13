@@ -8,7 +8,7 @@ value, periods by period, structures by (type, period), finds by (category, peri
 import json
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -74,7 +74,6 @@ class Decision(BaseModel):
     key: str
     choice: Choice
     edited: JsonValue = None
-    checked_in_full: bool = False
     draft_error: DraftError = "none"
 
     @model_validator(mode="after")
@@ -220,8 +219,16 @@ def _ordered_keys(ua: Mapping[str, _Unit], ub: Mapping[str, _Unit]) -> list[str]
     return [*ua, *(k for k in ub if k not in ua)]
 
 
+def _same_report(
+    a: ExcavationRecord, b: ExcavationRecord, error: type[ValueError] = ValueError
+) -> None:
+    if a.identity.handle != b.identity.handle:
+        raise error(f"drafts are of different reports: {a.identity.handle} and {b.identity.handle}")
+
+
 def compare(a: ExcavationRecord, b: ExcavationRecord) -> Comparison:
     """Field-by-field comparison of two drafts of one report."""
+    _same_report(a, b)
     ua, ub = _units(a), _units(b)
     diffs: list[FieldDiff] = []
     for key in _ordered_keys(ua, ub):
@@ -260,6 +267,20 @@ def _adapter(key: str) -> TypeAdapter[object]:
     return _ADAPTERS[key.split(":", 1)[0]]
 
 
+def _unit_key(key: str, value: object) -> str | None:
+    """The unit key a list item belongs under; None for single-value units."""
+    if isinstance(value, PeriodEntry):
+        return f"period:{value.period.value}"
+    if isinstance(value, Structure):
+        return f"structure:{value.type.value}/{value.period.value}"
+    if isinstance(value, Find):
+        return f"find:{value.category.value}/{value.period.value}"
+    if key.startswith("technique:") and isinstance(value, Sourced):
+        inner = cast(Sourced[InterventionType], value).value
+        return f"technique:{inner.value}"
+    return None
+
+
 def _validation_message(exc: ValidationError) -> str:
     return "; ".join(
         f"{'.'.join(str(p) for p in e['loc']) or 'record'}: {e['msg']}" for e in exc.errors()
@@ -277,11 +298,15 @@ def _chosen(
     if decision.choice == "drop":
         return None
     try:
-        return _adapter(key).validate_python(decision.edited)
+        value = _adapter(key).validate_python(decision.edited)
     except ValidationError as exc:
         raise AssembleError(
             f"edited value for {key} is invalid: {_validation_message(exc)}"
         ) from exc
+    actual = _unit_key(key, value)
+    if actual is not None and actual != key:
+        raise AssembleError(f"edited item for {key} no longer matches its unit ({actual})")
+    return value
 
 
 def _items[T](chosen: Mapping[str, object], prefix: str, kind: type[T]) -> list[T]:
@@ -291,7 +316,11 @@ def _items[T](chosen: Mapping[str, object], prefix: str, kind: type[T]) -> list[
 def assemble(
     a: ExcavationRecord, b: ExcavationRecord, decisions: Sequence[Decision]
 ) -> ExcavationRecord:
-    """The final record: agreed units from draft A, the rest as decided."""
+    """The final record: agreed units from draft A, the rest as decided.
+
+    Location lat/lon always come from draft A: they are not comparison units.
+    """
+    _same_report(a, b, AssembleError)
     ua, ub = _units(a), _units(b)
     keys = _ordered_keys(ua, ub)
     by_key: dict[str, Decision] = {}
@@ -364,21 +393,25 @@ def _rate(shared: int, agreed: int) -> float:
 
 
 def shared_error_rate(
-    comparisons: Sequence[Comparison], decisions: Mapping[str, Sequence[Decision]]
+    comparisons: Sequence[Comparison],
+    decisions: Mapping[str, Sequence[Decision]],
+    checked_in_full: Collection[str],
 ) -> SharedErrorStats:
     """Shared errors over the reports checked in full.
 
-    A report counts when it has decisions and every one is flagged `checked_in_full`
-    (mixed flags are an error). Agreed units without a decision are taken as correct.
+    A report counts when its handle is in `checked_in_full`, even with no decisions.
+    A decision key the comparison does not contain is an error.
+    Agreed units without a decision are taken as correct.
     `trusted` needs at least one agreed unit and a rate not above the threshold.
     """
     counts: dict[str, list[int]] = {g: [0, 0, 0] for g in GROUPS}
     for comparison in comparisons:
         ds = decisions.get(comparison.handle, [])
-        flags = {d.checked_in_full for d in ds}
-        if len(flags) > 1:
-            raise ValueError(f"{comparison.handle}: mixed checked_in_full flags")
-        if flags != {True}:
+        known = {d.key for d in comparison.diffs}
+        for d in ds:
+            if d.key not in known:
+                raise ValueError(f"{comparison.handle}: decision for unknown unit {d.key}")
+        if comparison.handle not in checked_in_full:
             continue
         both = {d.key for d in ds if d.draft_error == "both"}
         for diff in comparison.diffs:

@@ -257,9 +257,13 @@ def key_compare(
 ) -> None:
     """Compare the two drafts of every key report. Prints counts only, never values."""
     handles: list[str] = []
-    split_data = json.loads(split.read_text())
-    for name in ("dev", "heldout"):
-        handles.extend(split_data[name])
+    try:
+        split_data = json.loads(split.read_text())
+        for name in ("dev", "heldout"):
+            handles.extend(split_data[name])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        typer.echo(f"split file {split} is missing or lacks dev/heldout lists", err=True)
+        raise typer.Exit(1) from exc
     comparisons: list[Comparison] = []
     for handle in handles:
         records: list[ExcavationRecord] = []
@@ -276,7 +280,12 @@ def key_compare(
                     f"{handle}: draft {side} form is invalid at: {', '.join(places)}", err=True
                 )
                 raise typer.Exit(1) from exc
-        comparisons.append(compare(records[0], records[1]).model_copy(update={"handle": handle}))
+        try:
+            comparison = compare(records[0], records[1])
+        except ValueError as exc:
+            typer.echo(f"{handle}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        comparisons.append(comparison.model_copy(update={"handle": handle}))
 
     typer.echo("report  units  disagreements")
     for c in comparisons:
