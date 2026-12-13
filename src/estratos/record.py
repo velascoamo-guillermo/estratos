@@ -126,8 +126,8 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
             "Análisis de estructuras en pie", "Analysis of standing structures"
         ),
         InterventionType.CONSERVATION.value: Label(
-            "Conservación (consolidación, limpieza o restauración)",
-            "Conservation (consolidation, cleaning or restoration)",
+            "Conservación (consolidación, restauración o tratamiento protector)",
+            "Conservation (consolidation, restoration or protective treatment)",
         ),
         InterventionType.ROCK_ART_STUDY.value: Label("Estudio de arte rupestre", "Rock art study"),
         InterventionType.MATERIALS_STUDY.value: Label("Estudio de materiales", "Materials study"),
@@ -165,9 +165,7 @@ LABELS: dict[type[StrEnum], dict[str, Label]] = {
         ),
     },
     StructureType: {
-        StructureType.WALL.value: Label(
-            "Muro, cimentación o defensa", "Wall, foundation or defence"
-        ),
+        StructureType.WALL.value: Label("Muro o cimentación", "Wall or foundation"),
         StructureType.FLOOR.value: Label("Pavimento o mosaico", "Floor or mosaic"),
         StructureType.HEARTH.value: Label("Hogar", "Hearth"),
         StructureType.BURIAL.value: Label("Enterramiento", "Burial"),

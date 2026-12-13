@@ -33,7 +33,7 @@ Every extracted field holds its value plus `page` (1-based, the PDF's own page o
 
 Validation rules: page at least 1; quote at least 3 characters; `fieldwork_years` start not after end; `date_from` not after `date_to`; each period listed once; at least one technique item, none repeated by value; no two structures share (type, period) and no two finds share (category, period); every period used by a structure or find is also in `periods`; lat in [-90, 90], lon in [-180, 180], given together; `printed_coordinates` precision needs the printed text; `address` precision needs an address; at least one site name; summary length cap.
 
-Scoring matches list items on (type or category, period). Several things of the same kind and period are therefore one item, and its description covers them (use `count` for structures when a number is stated).
+Scoring matches list items on (type or category, period). Several things of the same kind and period are therefore one item, and its description covers them (use `count` for structures as the count rule under Coding rules says: a printed total, or the sum of printed sub-totals covering the whole intervention).
 
 ## Fixed lists
 
@@ -41,7 +41,7 @@ Values are stable ASCII identifiers. Spanish and English labels live in `LABELS`
 
 Periods (matching key for structures, finds and periods): `prehistoric`, `protohistoric` (Protohistoria / Ibérico), `roman`, `late_antique`, `islamic`, `medieval_christian`, `medieval_unspecified` (material the report calls only "medieval"), `modern`, `contemporary`, `undetermined`.
 
-Techniques (`intervention_types`): `excavation` (includes test pits), `survey`, `monitoring` (earthworks), `building_analysis` (analysis of standing structures), `conservation` (consolidation, cleaning or restoration of structures), `rock_art_study`, `materials_study`, `other`.
+Techniques (`intervention_types`): `excavation` (includes test pits), `survey`, `monitoring` (earthworks), `building_analysis` (analysis of standing structures), `conservation` (consolidation, restoration or protective treatment of structures), `rock_art_study`, `materials_study`, `other`.
 
 Modality: `preventive`, `urgent`, `systematic`, `one_off` (the regulation's "actividad puntual"), `other`.
 
@@ -51,7 +51,7 @@ Period evidence: `occupation` (structures, levels or deposits of that period), `
 
 Find categories: `ceramics`, `coins`, `inscriptions`, `human_remains`, `lithics`, `metal`, `glass`, `fauna`, `botanical` (seeds, charred cereal, wood), `architectural`, `other`.
 
-Structure types: `wall` (wall or foundation), `floor` (floors, pavements and mosaics), `hearth`, `burial`, `well_or_cistern`, `pit` (pit, silo or refuse pit), `road`, `water_works` (channel or aqueduct), `dwelling`, `religious`, `bridge`, `kiln`, `defence`, `production` (industrial or artisanal installations other than kilns), `mining`, `other`.
+Structure types: `wall` (wall or foundation that is not defensive; a defensive wall, rampart, tower or gate is `defence`), `floor` (floors, pavements and mosaics), `hearth`, `burial`, `well_or_cistern`, `pit` (pit, silo or refuse pit), `road`, `water_works` (channel or aqueduct), `dwelling`, `religious`, `bridge`, `kiln`, `defence`, `production` (industrial or artisanal installations other than kilns), `mining`, `other`.
 
 The lists are deliberately not pruned on a 10-report sample. Pruning is deferred until the 30-report answer key exists.
 
@@ -80,11 +80,13 @@ Location precision: `printed_coordinates`, `address`, `site_named`, `municipalit
 
 **Structures.** A cesspit is a `pit`. An ossuary is a `burial`. Later trenches and intrusions that cut the remains are not structures. The same monument with phases in several periods is one item per period. When the author offers alternative attributions, record the one the author prefers. `count` and `individuals` are a printed total, or the sum of printed sub-totals that together cover the whole intervention (per plot, per sector); never a tally of items the coder counted in the prose, and never a sub-total alone. A converted or reused structure is recorded under its original function in the period it was built; the later use goes in the description. Recent remains: record contemporary structures only when they are disused remains the report describes (for example foundations of a demolished building). Utilities and building fabric still in use, rubble, dumped fill and litter are not recorded.
 
+**Parts and repairs.** Parts, repairs and reinforcements of a structure or monument are described inside that structure's item, not listed as separate `other` items.
+
 **Finds.** Modern rubbish, building rubble, dumped fill and litter are not finds. Wall plaster and render belong in the wall's description. Worked wood goes under `botanical`. Stated absences are not recorded.
 
 **Site names.** `site_names` holds whatever the report uses to name the place of the intervention. When it has no other name, a planning-unit identifier or street address is the name and also goes in `address`. A tentative identification with a historical place, or a firm historical name for the town, is not a site name; site names are for the place of the intervention. Scoring compares names after lower-casing and removing accents and punctuation. A record matches when at least one name matches.
 
-**Location precision.** `printed_coordinates` when the report prints coordinates; `address` when it gives a street address, a cadastral plot or a planning-unit identifier; `site_named` when only a named site or place is given; `municipality` otherwise. A multi-site survey record is located at `municipality`.
+**Location precision.** `printed_coordinates` when the report prints coordinates; `address` when it gives a street address, a cadastral plot or a planning-unit identifier; `site_named` when only a named site or place is given; `municipality` otherwise. Order: a multi-site survey record is always `municipality`, even when it prints coordinates for individual sites; otherwise the most precise level the report supports wins (`printed_coordinates` > `address` > `site_named` > `municipality`). This is a coding rule; the model does not validate it.
 
 **Modality.** Use the report's own word (urgent, preventive, systematic, one-off); `other` when the report states a modality outside the list or none at all. It may be taken from the heading of the volume section the article sits in, cited to that page.
 
@@ -117,7 +119,7 @@ The record is an index to the report, not a replacement for it. These are left o
 
 ## Decisions
 
-**How the counts were made.** All 10 sample reports were read page by page. Each form was filled with page-checked quotes and went through three rounds of rule changes (the rules above are the result). The work was done by agents and has not yet been checked by a person. The counts below are recomputed from the 10 final forms; each cell is the number of records, out of 10, that use the value at least once. They are aggregate numbers only.
+**How the counts were made.** The counts were produced by `scripts/freeze_counts.py`, which reads only `data/form-freeze/` and prints aggregate numbers. All 10 sample reports were read page by page. Each form was filled with page-checked quotes and went through three rounds of rule changes (the rules above are the result). The work was done by agents and has not yet been checked by a person. The counts below are recomputed from the 10 final forms; each cell is the number of records, out of 10, that use the value at least once. They are aggregate numbers only.
 
 | Field | Used (records of 10) | Not used (0 of 10) |
 |---|---|---|
@@ -128,17 +130,17 @@ The record is an index to the report, not a replacement for it. These are left o
 | Period (any evidence) | `contemporary` 7, `islamic` 7, `roman` 5, `undetermined` 4, `medieval_christian` 3, `modern` 2, `prehistoric` 2, `medieval_unspecified` 1 | `protohistoric`, `late_antique` |
 | Period with `occupation` | `contemporary` 6, `islamic` 6, `roman` 3, `undetermined` 2, `medieval_christian` 2, `modern` 2, `prehistoric` 1 | `protohistoric`, `late_antique`, `medieval_unspecified` |
 | Period with `finds_only` | `roman` 2, `undetermined` 2, `contemporary` 1, `islamic` 1, `medieval_christian` 1, `medieval_unspecified` 1, `prehistoric` 1 | `protohistoric`, `late_antique` |
-| Structure type | `wall` 5, `burial` 4, `other` 4, `dwelling` 3, `water_works` 3, `floor` 2, `road` 2, `bridge` 1, `hearth` 1, `pit` 1, `production` 1, `religious` 1, `well_or_cistern` 1 | `kiln`, `defence`, `mining` |
+| Structure type | `wall` 5, `burial` 4, `dwelling` 3, `other` 3, `water_works` 3, `floor` 2, `road` 2, `bridge` 1, `hearth` 1, `pit` 1, `production` 1, `religious` 1, `well_or_cistern` 1 | `kiln`, `defence`, `mining` |
 | Find category | `ceramics` 9, `architectural` 6, `metal` 5, `human_remains` 4, `fauna` 3, `botanical` 2, `other` 2 | `coins`, `inscriptions`, `lithics`, `glass` |
 
 Other counts: 2 records print coordinates, 1 has a catalogue link, 7 have `fieldwork_years`, and 3 have an empty `cause`. Periods per record: min 1, median 3, max 6. Structures per record: min 0, median 3, max 9. Finds per record: min 0, median 4.5, max 7.
 
-Escape values in use: `other` for structures in 4 records, `other` for finds in 2, `undetermined` for periods in 4; `other` for technique and modality and `not_stated` for outcome in none.
+Escape values in use: `other` for structures in 3 records, `other` for finds in 2, `undetermined` for periods in 4; `other` for technique and modality and `not_stated` for outcome in none.
 
 What the counts support:
 
 - **No list value is removed.** 15 values are used by 0 of 10 records (the "Not used" column, including the escape values `other` for technique and modality and `not_stated` for outcome). Ten reports from one repository are too few to call a value dead: several are periods or finds that other report types contain. Pruning waits for the 30-report answer key.
-- **Structure `other` is the one value to watch.** It is used in 4 of 10 records, more than most named types. The 30-report answer key should show whether a missing structure type explains it.
+- **Structure `other` is the one value to watch.** It is used in 3 of 10 records, as often as `dwelling` or `water_works` and behind only `wall` and `burial`. The 30-report answer key should show whether a missing structure type explains it.
 - **`undetermined` stays.** 4 of 10 records need it, so it is not a rare escape.
 - **`finds_only` stays.** 4 of 10 records have at least one `finds_only` period, so the evidence field is doing real work.
 - **`cause` and `fieldwork_years` stay optional.** 3 of 10 records have no stated cause and 3 of 10 have no fieldwork years, so a required field would force invented values.

@@ -515,3 +515,20 @@ def test_form_doc_covers_the_new_rules() -> None:
     assert "at least 3 characters" in doc
     assert "at least 10" not in doc
     assert "Pending analyses" in doc
+
+
+def test_only_the_defence_label_mentions_defence() -> None:
+    for member in StructureType:
+        if member is StructureType.DEFENCE:
+            continue
+        label = label_for(member)
+        assert "defen" not in label.es.lower()
+        assert "defen" not in label.en.lower()
+
+
+def test_conservation_label_does_not_mention_cleaning() -> None:
+    label = label_for(InterventionType.CONSERVATION)
+    assert "limpieza" not in label.es.lower()
+    assert "cleaning" not in label.en.lower()
+    assert "consolid" in label.es.lower()
+    assert "restor" in label.en.lower()
