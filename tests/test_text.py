@@ -1,7 +1,11 @@
+import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fpdf import FPDF
+from pypdf import PageObject
+from pypdf.errors import LimitReachedError
 from typer.testing import CliRunner
 
 from estratos.cli import app
@@ -87,6 +91,42 @@ def test_encrypted_pdf_raises_unreadable(tmp_path: Path) -> None:
     pdf.output(str(path))
     with pytest.raises(UnreadablePdf):
         extract_pages(path)
+
+
+def _fail_pages(monkeypatch: pytest.MonkeyPatch, failing: Callable[[int], bool]) -> None:
+    original = PageObject.extract_text
+
+    def patched(self: PageObject, *args: object, **kwargs: object) -> str:
+        if failing(self.page_number or 0):
+            raise LimitReachedError("x")
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(PageObject, "extract_text", patched)
+
+
+def test_page_that_fails_to_extract_becomes_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pdf = make_pdf(tmp_path, ["Primera pagina.", "Segunda pagina.", "Tercera pagina."])
+    _fail_pages(monkeypatch, lambda n: n == 1)
+    with caplog.at_level(logging.WARNING, logger="estratos.text"):
+        pages = extract_pages(pdf)
+    assert [p.page for p in pages] == [1, 2, 3]
+    assert pages[1].text == ""
+    assert "Primera" in pages[0].text and "Tercera" in pages[2].text
+    warnings = [r for r in caplog.records if r.name == "estratos.text"]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert "doc.pdf" in warnings[0].getMessage() and "2" in warnings[0].getMessage()
+
+
+def test_all_pages_failing_is_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pdf = make_pdf(tmp_path, ["Uno.", "Dos."])
+    _fail_pages(monkeypatch, lambda n: True)
+    with caplog.at_level(logging.WARNING, logger="estratos.text"), pytest.raises(UnreadablePdf):
+        extract_pages(pdf)
 
 
 def _pdf(n: int) -> PdfFile:
@@ -188,3 +228,24 @@ def test_stats_prints_text_quality(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "text quality:" in result.output
     assert "  good: 1" in result.output
+
+
+def test_text_command_keeps_pages_around_a_failing_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    doc = make_pdf(tmp_path, [SPANISH_PARAGRAPH * 3, "pagina de dibujos", SPANISH_PARAGRAPH * 3])
+    db = tmp_path / "t.db"
+    _seed(db, [doc])
+    _fail_pages(monkeypatch, lambda n: n == 1)
+    with caplog.at_level(logging.WARNING, logger="estratos.text"):
+        code, output = _text(db)
+    assert code == 0
+    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0"
+    store = Store(db)
+    try:
+        pages = store.pages("1/1")
+        assert [p.page for p in pages] == [1, 2, 3]
+        assert pages[1].text == ""
+        assert _quality(db) == {"good": 1}
+    finally:
+        store.close()

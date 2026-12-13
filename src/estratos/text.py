@@ -8,6 +8,7 @@ from estratos.models import PageText, TextQuality
 
 # pypdf logs recoverable problems in odd PDFs as warnings; keep real errors only.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
+logger = logging.getLogger("estratos.text")
 
 _LETTERS = "A-Za-zÁÉÍÓÚÜÑáéíóúüñ"
 _TOKEN = re.compile(f"[{_LETTERS}]{{2,}}")
@@ -26,14 +27,25 @@ def extract_pages(pdf_path: Path) -> list[PageText]:
         reader = PdfReader(pdf_path)
         if reader.is_encrypted:
             raise UnreadablePdf(f"{pdf_path.name} is encrypted")
-        return [
-            PageText(page=n, text=page.extract_text() or "")
-            for n, page in enumerate(reader.pages, start=1)
-        ]
+        pdf_pages = list(reader.pages)
     except UnreadablePdf:
         raise
     except Exception as exc:  # pypdf raises assorted types on malformed input
         raise UnreadablePdf(f"{pdf_path.name}: {exc}") from exc
+    if not pdf_pages:
+        raise UnreadablePdf(f"{pdf_path.name} has no pages")
+    pages: list[PageText] = []
+    failed = 0
+    for n, page in enumerate(pdf_pages, start=1):
+        try:
+            pages.append(PageText(page=n, text=page.extract_text() or ""))
+        except Exception as exc:  # noqa: BLE001 - e.g. LimitReachedError on dense vector drawings
+            failed += 1
+            logger.warning("%s: page %d failed to extract: %s", pdf_path.name, n, exc)
+            pages.append(PageText(page=n, text=""))
+    if failed == len(pdf_pages):
+        raise UnreadablePdf(f"{pdf_path.name}: every page failed to extract")
+    return pages
 
 
 def wordlike_ratio(text: str) -> float:
