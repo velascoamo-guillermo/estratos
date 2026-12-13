@@ -1,4 +1,8 @@
+import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterator
+
+import httpx
 
 from estratos.models import PdfFile, Report
 
@@ -111,3 +115,70 @@ def parse_xoai_page(xml: bytes) -> tuple[list[Report], str | None]:
     token = root.find(f".//{_OAI}resumptionToken")
     text = token.text.strip() if token is not None and token.text else ""
     return reports, text or None
+
+
+class HarvestError(Exception):
+    """The harvest cannot continue: retries exhausted, HTTP 4xx, or an OAI-PMH error."""
+
+
+_BACKOFF_S = (2.0, 4.0, 8.0)
+
+
+def _get(
+    client: httpx.Client, base_url: str, params: dict[str, str], sleep: Callable[[float], None]
+) -> bytes:
+    for wait in (*_BACKOFF_S, None):
+        try:
+            response = client.get(base_url, params=params)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            failure = repr(exc)
+        else:
+            if response.status_code < 400:
+                return response.content
+            if response.status_code < 500:
+                raise HarvestError(f"HTTP {response.status_code} from {base_url}")
+            failure = f"HTTP {response.status_code}"
+        if wait is None:
+            raise HarvestError(f"giving up after {len(_BACKOFF_S)} retries: {failure}")
+        sleep(wait)
+    raise AssertionError("unreachable")
+
+
+def _check_oai_error(xml: bytes) -> bool:
+    """Raise on an OAI-PMH error; return True for `noRecordsMatch` (empty set)."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as exc:
+        raise HarvestError(f"malformed OAI-PMH response: {exc}") from exc
+    error = root.find(f"{_OAI}error")
+    if error is None:
+        return False
+    code = error.get("code", "")
+    if code == "noRecordsMatch":
+        return True
+    raise HarvestError(f"OAI-PMH error {code}: {(error.text or '').strip()}")
+
+
+def iter_reports(
+    client: httpx.Client,
+    base_url: str,
+    set_spec: str,
+    *,
+    delay_s: float = 1.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Iterator[Report]:
+    """Walk every ListRecords page of a set, following resumption tokens."""
+    params = {"verb": "ListRecords", "metadataPrefix": "xoai", "set": set_spec}
+    first = True
+    while True:
+        if not first:
+            sleep(delay_s)
+        first = False
+        xml = _get(client, base_url, params, sleep)
+        if _check_oai_error(xml):
+            return
+        reports, token = parse_xoai_page(xml)
+        yield from reports
+        if token is None:
+            return
+        params = {"verb": "ListRecords", "resumptionToken": token}
