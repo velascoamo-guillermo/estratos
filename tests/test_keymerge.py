@@ -1,0 +1,402 @@
+import copy
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from estratos.cli import app
+from estratos.keymerge import (
+    SHARED_ERROR_THRESHOLD,
+    AssembleError,
+    Comparison,
+    Decision,
+    assemble,
+    compare,
+    load_draft,
+    public_key,
+    shared_error_rate,
+)
+from estratos.record import ExcavationRecord
+
+runner = CliRunner()
+Q = "cita inventada"
+
+
+def src(value: object, page: int = 3, quote: str = Q) -> dict[str, object]:
+    return {"value": value, "page": page, "quote": quote}
+
+
+def item(**fields: object) -> dict[str, object]:
+    return {"page": 4, "quote": Q, **fields}
+
+
+def base() -> dict[str, object]:
+    return {
+        "identity": {
+            "handle": "9/1",
+            "aaa_id": None,
+            "handle_url": "https://example.invalid/9/1",
+            "title": "Informe inventado",
+            "authors": ["Autora Inventada"],
+            "campaign_year": 2001,
+            "issued_year": 2003,
+        },
+        "site_names": [src("Villa de Prueba")],
+        "municipality": src("Villanueva del Ejemplo"),
+        "fieldwork_years": item(start=2001, end=2001),
+        "intervention_types": [item(value="excavation")],
+        "modality": src("preventive"),
+        "cause": src("Un sotano"),
+        "outcome": src("positive"),
+        "periods": [
+            item(period="roman", evidence="occupation", date_from=50, date_to=200),
+            item(period="islamic", evidence="finds_only"),
+        ],
+        "structures": [
+            item(type="wall", period="roman", description="Muro"),
+            item(type="pit", period="islamic", description="Foso"),
+        ],
+        "finds": [item(category="ceramics", period="roman", description="Cuencos")],
+        "location": {
+            "lat": None,
+            "lon": None,
+            "precision": "printed_coordinates",
+            "printed_coordinates": src("37 30 N"),
+            "address": src("Calle Inventada 1"),
+        },
+        "catalogue": {"iaph_id": None, "iaph_url": src("https://example.invalid/x")},
+        "summary": "Resumen inventado.",
+    }
+
+
+def rec(mutate: object = None) -> ExcavationRecord:
+    data = copy.deepcopy(base())
+    if callable(mutate):
+        mutate(data)
+    return ExcavationRecord.model_validate(data)
+
+
+def status_of(c: Comparison, key: str) -> str:
+    return next(d.status for d in c.diffs if d.key == key)
+
+
+def test_identical_records_all_agree() -> None:
+    c = compare(rec(), rec())
+    assert {d.status for d in c.diffs} == {"agree"}
+    keys = [d.key for d in c.diffs]
+    assert len(keys) == len(set(keys))
+    assert "period:roman" in keys and "structure:wall/roman" in keys
+    assert "find:ceramics/roman" in keys and "technique:excavation" in keys
+
+
+def test_every_status() -> None:
+    def a_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Otro Lugar")
+        d["intervention_types"] = [item(value="excavation"), item(value="survey")]
+
+    def b_side(d: dict[str, object]) -> None:
+        d["finds"] = [
+            item(category="ceramics", period="roman", description="x"),
+            item(category="metal", period="roman", description="y"),
+        ]
+        d["modality"] = None
+
+    c = compare(rec(a_side), rec(b_side))
+    assert status_of(c, "municipality") == "differ"
+    assert status_of(c, "technique:survey") == "only_a"
+    assert status_of(c, "find:metal/roman") == "only_b"
+    assert status_of(c, "modality") == "only_a"
+    assert status_of(c, "outcome") == "agree"
+    diff = next(d for d in c.diffs if d.key == "technique:survey")
+    assert diff.a is not None and diff.a.page == 4 and diff.a.quote == Q
+    assert diff.b is None
+
+
+def test_period_evidence_only_difference() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["periods"] = [
+            item(period="roman", evidence="finds_only", date_from=50, date_to=200),
+            item(period="islamic", evidence="finds_only"),
+        ]
+
+    c = compare(rec(), rec(b_side))
+    assert status_of(c, "period:roman") == "differ"
+    assert status_of(c, "period:islamic") == "agree"
+
+
+def test_free_text_never_a_disagreement() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["summary"] = "Otro resumen."
+        d["cause"] = src("Una causa distinta")
+        d["structures"] = [
+            item(type="wall", period="roman", description="Otra descripcion", count=2),
+            item(type="pit", period="islamic", description="Foso"),
+        ]
+        d["location"]["address"] = src("Otra calle")  # type: ignore[index]
+
+    c = compare(rec(), rec(b_side))
+    assert {d.status for d in c.diffs} == {"agree"}
+
+
+def test_absent_presence_fields() -> None:
+    def a_side(d: dict[str, object]) -> None:
+        d["cause"] = None
+        d["catalogue"] = None
+
+    c = compare(rec(a_side), rec())
+    assert status_of(c, "cause") == "only_b"
+    assert status_of(c, "catalogue_url") == "only_b"
+    c2 = compare(rec(a_side), rec(a_side))
+    assert status_of(c2, "cause") == "agree"
+
+
+@pytest.mark.parametrize(
+    ("b_name", "expected"),
+    [
+        ("VILLA DE PRUEBA", "agree"),
+        ("Villá de Prueba.", "agree"),
+        ("  villa,  de prueba ", "agree"),
+        ("Villa Distinta", "differ"),
+    ],
+)
+def test_site_name_matching(b_name: str, expected: str) -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["site_names"] = [src("Cortijo Aparte"), src(b_name)]
+
+    c = compare(rec(), rec(b_side))
+    # one name in common is enough
+    assert status_of(c, "site_names") == expected
+
+
+def test_assemble_agreed_takes_a_and_validates() -> None:
+    a, b = rec(), rec()
+    out = assemble(a, b, [])
+    assert out == a
+
+
+def test_assemble_refuses_undecided() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Otro")
+        d["finds"] = []
+
+    with pytest.raises(AssembleError) as exc:
+        assemble(rec(), rec(b_side), [])
+    assert "municipality" in str(exc.value) and "find:ceramics/roman" in str(exc.value)
+
+
+def dec(key: str, choice: str, **kw: object) -> Decision:
+    return Decision.model_validate({"key": key, "choice": choice, **kw})
+
+
+def test_assemble_each_choice() -> None:
+    def a_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Lugar A")
+        d["intervention_types"] = [item(value="excavation"), item(value="survey")]
+        d["outcome"] = src("mixed")
+        d["modality"] = src("urgent")
+
+    def b_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Lugar B")
+        d["outcome"] = src("negative")
+        d["modality"] = src("systematic")
+
+    edited = src("Lugar Editado", quote="otra cita")
+    out = assemble(
+        rec(a_side),
+        rec(b_side),
+        [
+            dec("municipality", "edited", edited=edited),
+            dec("technique:survey", "drop"),
+            dec("outcome", "b"),
+            dec("modality", "a"),
+        ],
+    )
+    assert out.municipality.value == "Lugar Editado"
+    assert [t.value.value for t in out.intervention_types] == ["excavation"]
+    assert out.outcome.value.value == "negative"
+    assert out.modality is not None and out.modality.value.value == "urgent"
+
+
+def test_assemble_choice_b_takes_only_b_item_and_a_omits() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["finds"] = [
+            item(category="ceramics", period="roman", description="x"),
+            item(category="metal", period="roman", description="y"),
+        ]
+
+    out = assemble(rec(), rec(b_side), [dec("find:metal/roman", "b")])
+    assert {f.category.value for f in out.finds} == {"ceramics", "metal"}
+    out2 = assemble(rec(), rec(b_side), [dec("find:metal/roman", "a")])
+    assert {f.category.value for f in out2.finds} == {"ceramics"}
+
+
+def test_edited_requires_value_and_unknown_key_rejected() -> None:
+    with pytest.raises(ValueError):
+        dec("municipality", "edited")
+    with pytest.raises(AssembleError, match="no.such"):
+        assemble(rec(), rec(), [dec("no.such", "a")])
+
+
+def test_dropping_a_period_still_used_raises_clear_error() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["periods"] = [item(period="roman", evidence="finds_only", date_from=50, date_to=200)]
+        d["structures"] = [item(type="wall", period="roman", description="Muro")]
+
+    with pytest.raises(AssembleError, match="islamic"):
+        assemble(rec(), rec(b_side), [dec("period:roman", "a"), dec("period:islamic", "drop")])
+
+
+def test_assemble_invalid_result_is_an_assemble_error() -> None:
+    with pytest.raises(AssembleError):
+        assemble(rec(), rec(), [dec("municipality", "drop")])
+
+
+def test_assemble_location_and_catalogue_choices() -> None:
+    def a_side(d: dict[str, object]) -> None:
+        d["location"]["precision"] = "address"  # type: ignore[index]
+        d["location"]["printed_coordinates"] = None  # type: ignore[index]
+        d["catalogue"] = None
+
+    def b_side(d: dict[str, object]) -> None:
+        d["location"]["precision"] = "printed_coordinates"  # type: ignore[index]
+
+    out = assemble(
+        rec(a_side),
+        rec(b_side),
+        [
+            dec("location.precision", "b"),
+            dec("printed_coordinates", "b"),
+            dec("catalogue_url", "b"),
+        ],
+    )
+    assert out.location.precision.value == "printed_coordinates"
+    assert out.catalogue is not None and out.catalogue.iaph_url is not None
+
+
+def test_shared_error_arithmetic() -> None:
+    def b_side(d: dict[str, object]) -> None:
+        d["municipality"] = src("Otro")
+
+    c = compare(rec(), rec(b_side))
+    c = c.model_copy(update={"handle": "r1"})
+    n_units = len(c.diffs)
+    n_agreed = n_units - 1
+    decisions = {
+        "r1": [
+            dec("outcome", "a", checked_in_full=True, draft_error="both"),
+            dec("period:roman", "a", checked_in_full=True, draft_error="a"),
+            dec("municipality", "a", checked_in_full=True, draft_error="b"),
+        ]
+    }
+    stats = shared_error_rate([c], decisions)
+    assert stats.units == n_units
+    assert stats.agreed == n_agreed
+    assert stats.shared_errors == 1
+    assert stats.rate == pytest.approx(1 / n_agreed)
+    assert stats.trusted == (1 / n_agreed <= SHARED_ERROR_THRESHOLD)
+    assert stats.by_group["single"].shared_errors == 1
+    assert stats.by_group["periods"].shared_errors == 0
+    assert set(stats.by_group) == {"single", "techniques", "periods", "structures", "finds"}
+
+
+def test_shared_error_ignores_reports_not_checked_in_full() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    decisions = {"r1": [dec("outcome", "a", checked_in_full=False, draft_error="both")]}
+    stats = shared_error_rate([c], decisions)
+    assert stats.units == 0 and stats.agreed == 0 and stats.rate == 0.0
+    assert stats.trusted is False
+
+
+def test_shared_error_mixed_flags_rejected() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    decisions = {
+        "r1": [
+            dec("outcome", "a", checked_in_full=True),
+            dec("modality", "a", checked_in_full=False),
+        ]
+    }
+    with pytest.raises(ValueError, match="r1"):
+        shared_error_rate([c], decisions)
+
+
+def test_trusted_false_above_threshold() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    ds = [dec(d.key, "a", checked_in_full=True, draft_error="both") for d in c.diffs[:4]]
+    ds += [dec(d.key, "a", checked_in_full=True) for d in c.diffs[4:]]
+    stats = shared_error_rate([c], {"r1": ds})
+    assert stats.rate > SHARED_ERROR_THRESHOLD and stats.trusted is False
+
+
+def test_public_key_has_no_quote() -> None:
+    key = public_key(rec())
+    text = json.dumps(key)
+    assert "quote" not in text and Q not in text
+    assert key["summary"] == "Resumen inventado."
+
+
+def _write_form(path: Path, mutate: object = None) -> None:
+    path.write_text(rec(mutate).model_dump_json())
+
+
+def test_load_draft_roundtrip(tmp_path: Path) -> None:
+    p = tmp_path / "f.json"
+    _write_form(p)
+    assert load_draft(p) == rec()
+
+
+def _setup(tmp_path: Path, handles: list[str]) -> tuple[Path, Path]:
+    drafts = tmp_path / "drafts"
+    for side in ("a", "b"):
+        (drafts / side).mkdir(parents=True)
+    for i, h in enumerate(handles):
+        name = h.replace("/", "_") + ".json"
+
+        def a_side(d: dict[str, object], i: int = i) -> None:
+            d["municipality"] = src("Valor Secreto A")
+            d["site_names"] = [src("Nombre Secreto")]
+
+        def b_side(d: dict[str, object], i: int = i) -> None:
+            d["municipality"] = src("Valor Secreto B" if i == 0 else "Valor Secreto A")
+            d["site_names"] = [src("Nombre Secreto")]
+
+        _write_form(drafts / "a" / name, a_side)
+        _write_form(drafts / "b" / name, b_side)
+    split = tmp_path / "split.json"
+    split.write_text(json.dumps({"dev": handles[:1], "heldout": handles[1:]}))
+    return drafts, split
+
+
+def test_cli_prints_counts_only(tmp_path: Path) -> None:
+    drafts, split = _setup(tmp_path, ["9/1", "9/2"])
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 0, result.output
+    for secret in ("Secreto", "Villa", Q, "Villanueva", "Sotano"):
+        assert secret not in result.output
+    assert "9/1" in result.output and "9/2" in result.output
+    assert "%" in result.output
+
+
+def test_cli_fails_on_missing_form(tmp_path: Path) -> None:
+    drafts, split = _setup(tmp_path, ["9/1", "9/2"])
+    (drafts / "b" / "9_2.json").unlink()
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 1
+    assert "9/2" in result.output
+
+
+def test_cli_fails_on_invalid_form_without_leaking(tmp_path: Path) -> None:
+    drafts, split = _setup(tmp_path, ["9/1"])
+    (drafts / "a" / "9_1.json").write_text(json.dumps({"municipality": "Valor Secreto"}))
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 1
+    assert "Secreto" not in result.output
+
+
+def test_save_key_writes_public_json(tmp_path: Path) -> None:
+    from estratos.keymerge import save_key
+
+    out = tmp_path / "k" / "key.json"
+    save_key(out, {"9/1": public_key(rec())})
+    text = out.read_text()
+    assert "quote" not in text and json.loads(text)["9/1"]["identity"]["handle"] == "9/1"
