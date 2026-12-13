@@ -132,3 +132,45 @@ def test_no_records_match_yields_nothing() -> None:
     respx.get(BASE).mock(return_value=httpx.Response(200, content=_error_xml("noRecordsMatch")))
     with httpx.Client() as client:
         assert list(iter_reports(client, BASE, "S", sleep=FakeSleep())) == []
+
+
+def _ok() -> httpx.Response:
+    return httpx.Response(200, content=fixture("xoai_last_page.xml"))
+
+
+@respx.mock
+def test_429_waits_retry_after_seconds() -> None:
+    respx.get(BASE).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "5"}), _ok()])
+    fake = FakeSleep()
+    with httpx.Client() as client:
+        assert len(list(iter_reports(client, BASE, "S", sleep=fake))) == 1
+    assert fake.calls == [5]
+
+
+@respx.mock
+def test_429_retry_after_is_capped_at_60() -> None:
+    respx.get(BASE).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "3600"}), _ok()])
+    fake = FakeSleep()
+    with httpx.Client() as client:
+        list(iter_reports(client, BASE, "S", sleep=fake))
+    assert fake.calls == [60]
+
+
+@respx.mock
+@pytest.mark.parametrize("header", [{}, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}])
+def test_429_without_numeric_retry_after_uses_backoff(header: dict[str, str]) -> None:
+    respx.get(BASE).mock(side_effect=[httpx.Response(429, headers=header), _ok()])
+    fake = FakeSleep()
+    with httpx.Client() as client:
+        list(iter_reports(client, BASE, "S", sleep=fake))
+    assert fake.calls == [2]
+
+
+@respx.mock
+def test_429_counts_toward_three_retries() -> None:
+    route = respx.get(BASE).mock(return_value=httpx.Response(429, headers={"Retry-After": "1"}))
+    fake = FakeSleep()
+    with httpx.Client() as client, pytest.raises(HarvestError):
+        list(iter_reports(client, BASE, "S", sleep=fake))
+    assert route.call_count == 4
+    assert fake.calls == [1, 1, 1]

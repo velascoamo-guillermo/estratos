@@ -110,3 +110,11 @@ def test_harvest_final_line_reports_skips(tmp_path: Path) -> None:
     result = runner.invoke(app, ["harvest", "--db", str(tmp_path / "t.db")])
     assert result.exit_code == 0
     assert result.output.splitlines()[-1] == "harvested=3 deleted=1 unparseable=1"
+
+
+def test_stats_on_missing_db_fails_without_creating_it(tmp_path: Path) -> None:
+    missing = tmp_path / "nope.db"
+    result = runner.invoke(app, ["stats", "--db", str(missing)])
+    assert result.exit_code == 1
+    assert str(missing) in result.output
+    assert not missing.exists()
