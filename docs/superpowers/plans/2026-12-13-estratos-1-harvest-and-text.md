@@ -14,7 +14,7 @@
 
 ## Global Constraints
 
-- Repository root: `/Users/guillermovelasco/Documents/Projects/AI/estratos`. Local git only; no GitHub remote is created in this plan (it needs Guille's go-ahead).
+- Work from the repository root. Local git only; no GitHub remote is created in this plan.
 - Python via `uv`; `pyright` strict passes; `ruff check` passes; TDD (failing test first, shown failing).
 - OAI-PMH base URL: `https://www.juntadeandalucia.es/cultura/tabula/oai/request`. AAA set: `com_20.500.11947_102`. Metadata format: `xoai`.
 - Polite harvesting: at most 1 request per second, `User-Agent: estratos-harvester`, no personal details in any request. 3 retries with backoff on timeouts and 5xx.
