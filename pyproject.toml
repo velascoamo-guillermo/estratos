@@ -1,0 +1,43 @@
+[project]
+name = "estratos"
+version = "0.1.0"
+description = "Harvest Andalusian excavation reports from a public OAI-PMH repository"
+readme = "README.md"
+authors = [
+    { name = "Guillermo Velasco" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "pypdf>=7.3.1",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+estratos = "estratos.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "fpdf2>=2.9.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "respx>=0.23.1",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff]
+line-length = 100

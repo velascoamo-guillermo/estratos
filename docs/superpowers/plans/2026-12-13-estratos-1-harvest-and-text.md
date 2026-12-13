@@ -82,20 +82,29 @@ def test_parses_full_record():
     r = reports[0]
     assert token == "tok123"
     assert (r.handle, r.aaa_id) == ("99.999/1", "AAA_2005_001")
-    assert (r.province, r.municipality, r.campaign_year, r.issued_year) == ("Córdoba", "Baena", 2005, 2010)
+    assert (r.province, r.municipality, r.campaign_year, r.issued_year) == (
+        "Córdoba",
+        "Baena",
+        2005,
+        2010,
+    )
     assert len(r.authors) == 2 and r.licence == "CC BY-NC-ND 4.0"
     assert r.handle_url == "http://hdl.handle.net/99.999/1"
-    assert [p.size for p in r.pdfs] == [1234]          # TEXT and THUMBNAIL excluded
+    assert [p.size for p in r.pdfs] == [1234]  # TEXT and THUMBNAIL excluded
+
 
 def test_keeps_every_original_pdf():
     assert len(parse_xoai_page(fixture("xoai_page.xml"))[0][1].pdfs) == 2
+
 
 def test_record_without_pdf_or_province_is_kept():
     r = parse_xoai_page(fixture("xoai_page.xml"))[0][2]
     assert r.pdfs == () and r.province is None
 
+
 def test_deleted_records_are_skipped():
     assert len(parse_xoai_page(fixture("xoai_page.xml"))[0]) == 3
+
 
 def test_last_page_has_no_token():
     assert parse_xoai_page(fixture("xoai_last_page.xml"))[1] is None
@@ -125,19 +134,23 @@ def test_follows_resumption_tokens():
     # first call: verb=ListRecords&metadataPrefix=xoai&set=S -> xoai_page.xml
     # second call: verb=ListRecords&resumptionToken=tok123  -> xoai_last_page.xml
     assert len(list(iter_reports(client, BASE, "S", sleep=fake))) == 4
-    assert "set" not in second_request.url.params       # token requests carry only the token
+    assert "set" not in second_request.url.params  # token requests carry only the token
+
 
 def test_waits_between_requests():
     list(iter_reports(client, BASE, "S", delay_s=1.0, sleep=fake))
-    assert fake.calls == [1.0]                           # one wait between two requests
+    assert fake.calls == [1.0]  # one wait between two requests
+
 
 def test_retries_then_succeeds_on_503():
     # 503, 503, then 200
     assert len(list(iter_reports(client, BASE, "S", sleep=fake))) >= 1
 
+
 def test_gives_up_after_three_retries():
     with pytest.raises(HarvestError):
         list(iter_reports(client_always_503, BASE, "S", sleep=fake))
+
 
 def test_oai_error_response_raises():
     # body contains <error code="badResumptionToken">
@@ -171,15 +184,22 @@ def test_oai_error_response_raises():
 
 ```python
 def test_upsert_is_idempotent(tmp_path):
-    s = Store(tmp_path / "t.db"); s.upsert_report(R1); s.upsert_report(R1)
+    s = Store(tmp_path / "t.db")
+    s.upsert_report(R1)
+    s.upsert_report(R1)
     assert s.counts().total == 1
 
+
 def test_upsert_updates_changed_fields(tmp_path):
-    s.upsert_report(R1); s.upsert_report(replace(R1, title="nuevo"))
+    s.upsert_report(R1)
+    s.upsert_report(replace(R1, title="nuevo"))
     assert s.reports()[0].title == "nuevo"
 
+
 def test_roundtrip_preserves_report(tmp_path):
-    s.upsert_report(R_TWO_PDFS); assert s.reports() == [R_TWO_PDFS]
+    s.upsert_report(R_TWO_PDFS)
+    assert s.reports() == [R_TWO_PDFS]
+
 
 def test_province_filter_and_counts(tmp_path):
     # R1 Córdoba/Baena/2005, R2 Sevilla, R3 province None and no pdf
@@ -188,6 +208,7 @@ def test_province_filter_and_counts(tmp_path):
     assert (c.no_province, c.no_pdf) == (1, 1)
     assert s.counts(province="Córdoba").by_municipality == {"Baena": 1}
     assert [r.handle for r in s.reports(province="Córdoba")] == [R1.handle]
+
 
 def test_harvest_rerun_after_failure_has_no_duplicates(tmp_path):
     # run 1: page 1 ok, page 2 -> 503 forever  => exit code 1, 3 rows stored
@@ -317,10 +338,12 @@ def test_text_command_continues_past_unreadable(tmp_path):
 def test_sample_is_deterministic():
     assert pick_sample(REPORTS_40, 10) == pick_sample(REPORTS_40, 10)
 
+
 def test_sample_covers_every_decade_present():
     # REPORTS_40: 2 from 1980s, 3 from 1990s, 25 from 2000s, 10 from 2010s
     decades = {r.campaign_year // 10 for r in pick_sample(REPORTS_40, 10)}
     assert decades == {198, 199, 200, 201}
+
 
 def test_sample_smaller_pool_returns_all():
     assert len(pick_sample(REPORTS_40[:4], 10)) == 4

@@ -1,0 +1,195 @@
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import typer
+
+from estratos.fetch import download_pdf
+from estratos.models import TextQuality
+from estratos.oai import HarvestError, SkipCounts, iter_reports
+from estratos.sample import pick_sample
+from estratos.store import Store
+from estratos.text import UnreadablePdf, assess, extract_pages
+
+BASE_URL = "https://www.juntadeandalucia.es/cultura/tabula/oai/request"
+SET_SPEC = "com_20.500.11947_102"
+USER_AGENT = "estratos-harvester"
+
+_sleep = time.sleep
+
+app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+DbOption = Annotated[Path, typer.Option("--db", help="SQLite database path.")]
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True)
+
+
+@app.callback()
+def main() -> None:
+    """Harvest Andalusian excavation reports."""
+
+
+def _harvest_summary(stored: int, skips: SkipCounts) -> str:
+    return f"harvested={stored} deleted={skips.deleted} unparseable={skips.unparseable}"
+
+
+@app.command()
+def harvest(db: DbOption = Path("data/estratos.db")) -> None:
+    """Harvest every AAA record into the local database."""
+    store = Store(db)
+    stored = 0
+    skips = SkipCounts()
+    try:
+        with _client() as client:
+            for report in iter_reports(client, BASE_URL, SET_SPEC, sleep=_sleep, skips=skips):
+                store.upsert_report(report)
+                stored += 1
+    except HarvestError as exc:
+        typer.echo(f"harvest failed: {exc}", err=True)
+        typer.echo(_harvest_summary(stored, skips))
+        raise typer.Exit(1) from exc
+    finally:
+        store.close()
+    typer.echo(_harvest_summary(stored, skips))
+
+
+@app.command()
+def stats(
+    province: Annotated[str | None, typer.Option(help="Only this province.")] = None,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Print counts of the stored reports."""
+    store = Store(db)
+    try:
+        c = store.counts(province=province)
+        quality = store.quality_counts(province=province) if province is not None else {}
+        page_counts = store.page_counts(province=province) if province is not None else None
+    finally:
+        store.close()
+    typer.echo(f"total: {c.total}")
+    typer.echo(f"no province: {c.no_province}")
+    typer.echo(f"no pdf: {c.no_pdf}")
+    sections: list[tuple[str, dict[str, int] | dict[int, int]]] = [
+        ("by province", c.by_province),
+        ("by municipality", c.by_municipality),
+        ("by campaign year", c.by_campaign_year),
+        ("licences", c.licences),
+    ]
+    for title, data in sections:
+        typer.echo(f"{title}:")
+        for key, n in sorted(data.items(), key=lambda kv: (-kv[1], str(kv[0]))):
+            typer.echo(f"  {key}: {n}")
+    if quality:
+        typer.echo("text quality:")
+        for label, n in sorted(quality.items(), key=lambda kv: (-kv[1], kv[0])):
+            typer.echo(f"  {label}: {n}")
+    if page_counts is not None and page_counts.total:
+        typer.echo("pages:")
+        typer.echo(f"  total: {page_counts.total}")
+        typer.echo(f"  empty: {page_counts.empty}")
+        typer.echo(f"  failed: {page_counts.failed}")
+
+
+@app.command("fetch-pdfs")
+def fetch_pdfs(
+    province: Annotated[str, typer.Option(help="Province whose PDFs to download.")],
+    limit: Annotated[int | None, typer.Option(min=1, help="Max files to attempt.")] = None,
+    db: DbOption = Path("data/estratos.db"),
+    dest_dir: Annotated[Path, typer.Option("--dir", help="PDF output directory.")] = Path(
+        "data/pdfs"
+    ),
+) -> None:
+    """Download the PDFs of a province, verifying their MD5 checksums."""
+    store = Store(db)
+    ok = failed = unverified = 0
+    try:
+        positions = {
+            (r.handle, p.url): n
+            for r in store.reports(province=province)
+            for n, p in enumerate(r.pdfs, start=1)
+        }
+        pending = store.pending_pdfs(province=province)[:limit]
+        with _client() as client:
+            for i, (handle, pdf) in enumerate(pending):
+                if i > 0:
+                    _sleep(1.0)
+                name = f"{handle.replace('/', '_')}__{positions[(handle, pdf.url)]}.pdf"
+                path = (dest_dir / name).resolve()
+                if download_pdf(client, pdf, path):
+                    store.set_pdf_status(handle, pdf.url, "ok", path)
+                    ok += 1
+                    unverified += pdf.md5 == ""
+                else:
+                    store.set_pdf_status(handle, pdf.url, "failed", None)
+                    failed += 1
+    finally:
+        store.close()
+    typer.echo(f"ok={ok} failed={failed} unverified={unverified}")
+
+
+@app.command()
+def text(
+    province: Annotated[str, typer.Option(help="Province whose PDFs to extract.")],
+    force: Annotated[bool, typer.Option(help="Re-extract files already processed.")] = False,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Extract page-numbered text from downloaded PDFs and flag its quality."""
+    store = Store(db)
+    done: Counter[TextQuality] = Counter()
+    missing = 0
+    try:
+        for handle, index, path in store.local_pdfs(province=province):
+            if not force and store.has_text(handle, index):
+                continue
+            if not path.exists():
+                # Not evidence about the PDF itself (wrong cwd, moved directory): store nothing.
+                missing += 1
+                continue
+            try:
+                pages = extract_pages(path)
+            except UnreadablePdf:
+                store.save_pages(handle, index, [], "unreadable")
+                done["unreadable"] += 1
+                continue
+            quality = assess(pages)
+            store.save_pages(handle, index, [] if quality == "empty" else pages, quality)
+            done[quality] += 1
+    finally:
+        store.close()
+    typer.echo(
+        f"good={done['good']} poor={done['poor']} empty={done['empty']}"
+        f" unreadable={done['unreadable']} missing={missing}"
+    )
+
+
+@app.command()
+def sample(
+    province: Annotated[str, typer.Option(help="Province to sample from.")],
+    n: Annotated[int, typer.Option(min=1, help="Number of reports to pick.")] = 10,
+    quality: Annotated[TextQuality, typer.Option(help="Required text quality.")] = "good",
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Print a spread of reports across decades whose files are downloaded and readable."""
+    store = Store(db)
+    try:
+        reports = store.reports(province=province)
+        local = {(h, i): path for h, i, path in store.local_pdfs(province=province)}
+        qualities = store.text_qualities(province=province)
+    finally:
+        store.close()
+    eligible = [
+        r
+        for r in reports
+        if r.pdfs
+        and all(
+            (r.handle, i) in local and qualities.get((r.handle, i)) == quality
+            for i in range(len(r.pdfs))
+        )
+    ]
+    for r in pick_sample(eligible, n):
+        fields = [r.handle, r.aaa_id or "", str(r.campaign_year or ""), r.municipality or ""]
+        typer.echo("\t".join([*fields, str(local[(r.handle, 0)])]))
