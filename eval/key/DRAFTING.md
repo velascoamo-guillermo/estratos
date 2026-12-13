@@ -22,8 +22,8 @@ The same five batches of six reports were used for both drafts. Each agent start
 - Write one form per report to the draft's own directory; never open the other draft's directory or the form-freeze forms.
 - Every extracted field carries its page and a quote copied verbatim from that page.
 - Do not infer beyond the coding rules; leave optional fields empty or use the list's escape value when the report does not state something.
-- Leave coordinates as numbers (`lat`/`lon`) and the catalogue id empty; they are filled by later steps. Record a catalogue URL only if the report prints one.
-- Keep a notes file listing every field where two codings were considered and which was chosen (handles and page numbers only).
+- Copy printed coordinates exactly as printed, and leave the numeric map position (`lat`/`lon`) and the catalogue id empty; they are filled by later steps. Record a catalogue URL only if the report prints one.
+- Keep a notes file listing the pages read and every field where two codings were considered and which was chosen (handles and page numbers only).
 
 No extraction prompt existed when the drafts were made, and no drafting agent saw one.
 
@@ -31,8 +31,19 @@ No extraction prompt existed when the drafts were made, and no drafting agent sa
 
 - All 60 forms load through `ExcavationRecord`.
 - Every quote is a substring of its cited page after collapsing whitespace: 659 of 659 in draft A, 616 of 616 in draft B.
-- Independence: three pairs of agents happened to use the same scratch folder name for their working files. The tool calls of the later agent in each pair were inspected; none read the other draft's forms, notes or build script.
-- The agents flagged 168 fields (draft A) and 131 fields (draft B) as a choice between two codings.
+- The agents reported 168 fields (draft A) and 131 fields (draft B) as a choice between two codings. These are the agents' own totals; the notes files use different formats per batch and were not recounted.
+
+## Independence: what went wrong and what was checked
+
+The instructions kept each draft's output directory separate, but did not assign a working folder. For every one of the five batches, the draft A agent and the draft B agent chose the same scratch folder name ("b" plus the batch number) for their page-text dumps and their build scripts. In batches 1 and 2 the two agents worked in that folder at the same time; in batches 3 to 5 the draft A agent came after the draft B agent had finished. The later writer overwrote the earlier build script, so draft B's helper scripts for batches 2 to 5 no longer exist and those builds cannot be re-run. The forms themselves were already written and are unaffected.
+
+A build script contains the coded values, so a shared folder is a real path for one draft to leak into the other. What was checked:
+
+- The recorded tool calls of all ten agents were scanned for reads of the other draft's output directory, of the form-freeze forms, and of any script or JSON file in the shared folders. None was found: the only files read there were page-text dumps, and the only operations on build scripts were writes and in-place edits by the agent that then ran them. This scan is pattern-based and could miss a read phrased in a way it does not recognise.
+- No pair of forms for the same report has the same summary text (0 of 30).
+- Between 11% and 40% of the distinct quotes in a batch are identical in both drafts. The two batches where the drafts agree most on list items (2 and 5, 91% and 93%) do not stand out on shared quotes (40% and 11%), which is what copying would produce.
+
+Conclusion: no sign that either draft used the other, but the separation was weaker than intended. The next drafting run assigns each agent its own working folder.
 
 ## Agreement between the drafts (before any human check)
 
@@ -48,11 +59,13 @@ No extraction prompt existed when the drafts were made, and no drafting agent sa
 | Structures (type and period) | 122 in both, 35 in one draft only (78%) |
 | Finds (category and period) | 96 in both, 21 in one draft only (82%) |
 
-List items are compared on the same keys the scoring uses. Structures and finds are where the drafts differ most, and where the human check will spend most of its time. Agreement is not accuracy: two drafts can share an error, which is what the full check of 10 reports measures.
+List items are compared on the keys `docs/record-form.md` defines for matching: the technique, the period, structure type with period, find category with period. The percentage is the items found in both drafts divided by the items found in either. Structures and finds are where the drafts differ most, and where the human check will spend most of its time. Agreement is not accuracy: two drafts can share an error, which is what the full check of 10 reports measures.
 
 ## Known limits
 
 - One operator session dispatched both drafts, and both models come from the same family, so shared blind spots are likely.
 - The repository's municipality was wrong for one report (both drafts coded the municipality the text states).
-- No catalogue item was proposed at drafting time; that happens in the checking step once the catalogue client exists.
+- No catalogue item and no map position were proposed at drafting time, although the design had the drafting agents propose both. The catalogue item waits for the catalogue client; the map position is proposed in the checking step from the printed coordinates or address the drafts did record.
+- Some of draft B's notes files name sites, against the instruction. They are git-ignored and must be cleaned before anything from them is published.
+- The checkout was on a branch that differed from `main` only in a plan document and a test while the first batches ran; the form and its rules were identical.
 - Nothing here has been checked by a person yet.
