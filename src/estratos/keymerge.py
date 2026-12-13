@@ -174,7 +174,7 @@ def _units(r: ExcavationRecord) -> dict[str, _Unit]:
     add(_presence("address", r.location.address))
     add(_presence("catalogue_url", None if r.catalogue is None else r.catalogue.iaph_url))
     for t in r.intervention_types:
-        add(_list_unit(f"technique:{t.value.value}", "techniques", t.value.value, t, t))
+        add(_list_unit(f"technique:{t.value.value}", "techniques", t.value.value, t, True))
     for p in r.periods:
         sub = (p.evidence, p.date_from, p.date_to)
         value: JsonValue = {
