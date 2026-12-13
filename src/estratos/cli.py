@@ -1,0 +1,71 @@
+import time
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import typer
+
+from estratos.oai import HarvestError, iter_reports
+from estratos.store import Store
+
+BASE_URL = "https://www.juntadeandalucia.es/cultura/tabula/oai/request"
+SET_SPEC = "com_20.500.11947_102"
+USER_AGENT = "estratos-harvester"
+
+_sleep = time.sleep
+
+app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+DbOption = Annotated[Path, typer.Option("--db", help="SQLite database path.")]
+
+
+@app.callback()
+def main() -> None:
+    """Harvest Andalusian excavation reports."""
+
+
+@app.command()
+def harvest(db: DbOption = Path("data/estratos.db")) -> None:
+    """Harvest every AAA record into the local database."""
+    store = Store(db)
+    stored = 0
+    try:
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT}, timeout=60.0, follow_redirects=True
+        ) as client:
+            for report in iter_reports(client, BASE_URL, SET_SPEC, sleep=_sleep):
+                store.upsert_report(report)
+                stored += 1
+    except HarvestError as exc:
+        typer.echo(f"harvest failed: {exc}", err=True)
+        typer.echo(f"harvested={stored}")
+        raise typer.Exit(1) from exc
+    finally:
+        store.close()
+    typer.echo(f"harvested={stored}")
+
+
+@app.command()
+def stats(
+    province: Annotated[str | None, typer.Option(help="Only this province.")] = None,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Print counts of the stored reports."""
+    store = Store(db)
+    try:
+        c = store.counts(province=province)
+    finally:
+        store.close()
+    typer.echo(f"total: {c.total}")
+    typer.echo(f"no province: {c.no_province}")
+    typer.echo(f"no pdf: {c.no_pdf}")
+    sections: list[tuple[str, dict[str, int] | dict[int, int]]] = [
+        ("by province", c.by_province),
+        ("by municipality", c.by_municipality),
+        ("by campaign year", c.by_campaign_year),
+        ("licences", c.licences),
+    ]
+    for title, data in sections:
+        typer.echo(f"{title}:")
+        for key, n in sorted(data.items(), key=lambda kv: (-kv[1], str(kv[0]))):
+            typer.echo(f"  {key}: {n}")
