@@ -1,0 +1,251 @@
+"""The excavation record: the fixed form shared by extraction, the answer key and scoring."""
+
+import json
+from enum import StrEnum
+from typing import NamedTuple
+
+from pydantic import BaseModel, Field, model_validator
+
+SUMMARY_MAX_CHARS = 600
+
+
+class Label(NamedTuple):
+    es: str
+    en: str
+
+
+class Period(StrEnum):
+    PREHISTORIC = "prehistoric"
+    PROTOHISTORIC = "protohistoric"
+    ROMAN = "roman"
+    LATE_ANTIQUE = "late_antique"
+    ISLAMIC = "islamic"
+    MEDIEVAL_CHRISTIAN = "medieval_christian"
+    MODERN = "modern"
+    CONTEMPORARY = "contemporary"
+    UNDETERMINED = "undetermined"
+
+
+class InterventionType(StrEnum):
+    EXCAVATION = "excavation"
+    SURVEY = "survey"
+    MONITORING = "monitoring"
+    BUILDING_ANALYSIS = "building_analysis"
+    OTHER = "other"
+
+
+class Modality(StrEnum):
+    PREVENTIVE = "preventive"
+    URGENT = "urgent"
+    SYSTEMATIC = "systematic"
+    OTHER = "other"
+
+
+class Outcome(StrEnum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+
+
+class FindCategory(StrEnum):
+    CERAMICS = "ceramics"
+    COINS = "coins"
+    INSCRIPTIONS = "inscriptions"
+    HUMAN_REMAINS = "human_remains"
+    LITHICS = "lithics"
+    METAL = "metal"
+    GLASS = "glass"
+    FAUNA = "fauna"
+    ARCHITECTURAL = "architectural"
+    OTHER = "other"
+
+
+class StructureType(StrEnum):
+    WALL = "wall"
+    FLOOR = "floor"
+    BURIAL = "burial"
+    WELL_OR_CISTERN = "well_or_cistern"
+    PIT = "pit"
+    KILN = "kiln"
+    ROAD = "road"
+    WATER_WORKS = "water_works"
+    DWELLING = "dwelling"
+    RELIGIOUS = "religious"
+    DEFENCE = "defence"
+    BRIDGE = "bridge"
+    OTHER = "other"
+
+
+class LocationPrecision(StrEnum):
+    PRINTED_COORDINATES = "printed_coordinates"
+    ADDRESS = "address"
+    SITE_NAMED = "site_named"
+    MUNICIPALITY = "municipality"
+
+
+LABELS: dict[StrEnum, Label] = {
+    Period.PREHISTORIC: Label("Prehistoria", "Prehistoric"),
+    Period.PROTOHISTORIC: Label("Protohistoria / Ibérico", "Protohistoric / Iberian"),
+    Period.ROMAN: Label("Romano", "Roman"),
+    Period.LATE_ANTIQUE: Label("Antigüedad tardía", "Late Antique"),
+    Period.ISLAMIC: Label("Islámico", "Islamic"),
+    Period.MEDIEVAL_CHRISTIAN: Label("Medieval cristiano", "Medieval Christian"),
+    Period.MODERN: Label("Moderno", "Modern"),
+    Period.CONTEMPORARY: Label("Contemporáneo", "Contemporary"),
+    Period.UNDETERMINED: Label("Indeterminado", "Undetermined"),
+    InterventionType.EXCAVATION: Label(
+        "Excavación (incluye sondeos)", "Excavation (incl. test pits)"
+    ),
+    InterventionType.SURVEY: Label("Prospección", "Survey"),
+    InterventionType.MONITORING: Label("Control de movimiento de tierras", "Earthworks monitoring"),
+    InterventionType.BUILDING_ANALYSIS: Label("Análisis de edificio", "Building analysis"),
+    InterventionType.OTHER: Label("Otra", "Other"),
+    Modality.PREVENTIVE: Label("Preventiva", "Preventive"),
+    Modality.URGENT: Label("De urgencia", "Urgent"),
+    Modality.SYSTEMATIC: Label("Sistemática / de investigación", "Systematic / research"),
+    Modality.OTHER: Label("Otra", "Other"),
+    Outcome.POSITIVE: Label("Positivo", "Positive"),
+    Outcome.NEGATIVE: Label("Negativo (sin restos)", "Negative (no remains)"),
+    FindCategory.CERAMICS: Label("Cerámica", "Ceramics"),
+    FindCategory.COINS: Label("Monedas", "Coins"),
+    FindCategory.INSCRIPTIONS: Label("Inscripciones", "Inscriptions"),
+    FindCategory.HUMAN_REMAINS: Label("Restos humanos", "Human remains"),
+    FindCategory.LITHICS: Label("Industria lítica", "Lithics"),
+    FindCategory.METAL: Label("Metal", "Metal"),
+    FindCategory.GLASS: Label("Vidrio", "Glass"),
+    FindCategory.FAUNA: Label("Fauna", "Fauna"),
+    FindCategory.ARCHITECTURAL: Label(
+        "Elementos constructivos y decorativos", "Architectural elements"
+    ),
+    FindCategory.OTHER: Label("Otros", "Other"),
+    StructureType.WALL: Label("Muro o cimentación", "Wall or foundation"),
+    StructureType.FLOOR: Label("Pavimento o mosaico", "Floor or mosaic"),
+    StructureType.BURIAL: Label("Enterramiento", "Burial"),
+    StructureType.WELL_OR_CISTERN: Label("Pozo, aljibe o cisterna", "Well or cistern"),
+    StructureType.PIT: Label("Fosa, silo o basurero", "Pit, silo or refuse pit"),
+    StructureType.KILN: Label("Horno", "Kiln"),
+    StructureType.ROAD: Label("Calle o calzada", "Street or road"),
+    StructureType.WATER_WORKS: Label("Canalización o acueducto", "Channel or aqueduct"),
+    StructureType.DWELLING: Label("Vivienda", "Dwelling"),
+    StructureType.RELIGIOUS: Label("Edificio religioso", "Religious building"),
+    StructureType.DEFENCE: Label("Defensa (muralla, torre)", "Defence (wall, tower)"),
+    StructureType.BRIDGE: Label("Puente", "Bridge"),
+    StructureType.OTHER: Label("Otra", "Other"),
+    LocationPrecision.PRINTED_COORDINATES: Label("Coordenadas impresas", "Printed coordinates"),
+    LocationPrecision.ADDRESS: Label("Dirección", "Address"),
+    LocationPrecision.SITE_NAMED: Label("Yacimiento nombrado", "Named site"),
+    LocationPrecision.MUNICIPALITY: Label("Municipio", "Municipality"),
+}
+
+
+class Cited(BaseModel):
+    """A fact with its source: the 1-based page in the PDF's own order.
+
+    `quote` is the supporting text, kept for checking only and never published.
+    """
+
+    page: int = Field(ge=1)
+    quote: str = Field(default="", exclude=True)
+
+
+class Sourced[T](Cited):
+    value: T
+
+
+class Identity(BaseModel):
+    handle: str
+    aaa_id: str | None
+    handle_url: str
+    title: str
+    authors: list[str]
+    campaign_year: int | None
+    issued_year: int | None
+
+
+class PeriodEntry(Cited):
+    period: Period
+    date_from: int | None = None
+    date_to: int | None = None
+    dates_text: str | None = None
+
+    @model_validator(mode="after")
+    def _dates_in_order(self) -> "PeriodEntry":
+        if (
+            self.date_from is not None
+            and self.date_to is not None
+            and self.date_from > self.date_to
+        ):
+            raise ValueError("date_from must not be after date_to")
+        return self
+
+
+class Structure(Cited):
+    type: StructureType
+    period: Period
+    description: str
+
+
+class Find(Cited):
+    category: FindCategory
+    period: Period
+    description: str
+
+
+class Location(BaseModel):
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    precision: LocationPrecision
+    printed_coordinates: Sourced[str] | None = None
+    address: Sourced[str] | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "Location":
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("lat and lon must be given together")
+        if (
+            self.precision is LocationPrecision.PRINTED_COORDINATES
+            and self.printed_coordinates is None
+        ):
+            raise ValueError("printed_coordinates precision needs the printed coordinate text")
+        if self.precision is LocationPrecision.ADDRESS and self.address is None:
+            raise ValueError("address precision needs an address")
+        return self
+
+
+class CatalogueLink(BaseModel):
+    iaph_id: str | None = None
+    iaph_url: Sourced[str] | None = None
+
+    @model_validator(mode="after")
+    def _has_a_link(self) -> "CatalogueLink":
+        if self.iaph_id is None and self.iaph_url is None:
+            raise ValueError("a catalogue link needs an iaph_id or a printed iaph_url")
+        return self
+
+
+class ExcavationRecord(BaseModel):
+    identity: Identity
+    site_names: list[Sourced[str]] = Field(min_length=1)
+    municipality: Sourced[str]
+    intervention_type: Sourced[InterventionType]
+    modality: Sourced[Modality] | None = None
+    cause: Sourced[str] | None = None
+    outcome: Sourced[Outcome]
+    periods: list[PeriodEntry]
+    structures: list[Structure]
+    finds: list[Find]
+    location: Location
+    catalogue: CatalogueLink | None = None
+    summary: str = Field(min_length=1, max_length=SUMMARY_MAX_CHARS)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "ExcavationRecord":
+        seen = [entry.period for entry in self.periods]
+        if len(seen) != len(set(seen)):
+            raise ValueError("each period is listed once")
+        if self.outcome.value is Outcome.NEGATIVE and (self.structures or self.finds):
+            raise ValueError("a negative outcome cannot list structures or finds")
+        return self
+
+
+def record_json_schema() -> str:
+    return json.dumps(ExcavationRecord.model_json_schema(), indent=2, ensure_ascii=False) + "\n"

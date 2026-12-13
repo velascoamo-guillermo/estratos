@@ -1,0 +1,243 @@
+import json
+from enum import StrEnum
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from estratos.record import (
+    LABELS,
+    ExcavationRecord,
+    FindCategory,
+    InterventionType,
+    LocationPrecision,
+    Modality,
+    Outcome,
+    Period,
+    StructureType,
+    record_json_schema,
+)
+
+SCHEMA_PATH = Path(__file__).parent.parent / "schemas" / "record.schema.json"
+
+
+def sourced(value: object, page: int = 3, quote: str = "texto inventado") -> dict[str, object]:
+    return {"value": value, "page": page, "quote": quote}
+
+
+def make_record(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        "identity": {
+            "handle": "20.500.11947/0",
+            "aaa_id": None,
+            "handle_url": "https://example.invalid/handle/20.500.11947/0",
+            "title": "Informe inventado",
+            "authors": ["Autora Inventada"],
+            "campaign_year": 2001,
+            "issued_year": 2003,
+        },
+        "site_names": [sourced("Villa de Prueba")],
+        "municipality": sourced("Villanueva del Ejemplo"),
+        "intervention_type": sourced("excavation"),
+        "modality": sourced("preventive"),
+        "cause": sourced("Construccion de un sotano"),
+        "outcome": sourced("positive"),
+        "periods": [
+            {
+                "period": "roman",
+                "date_from": 50,
+                "date_to": 200,
+                "dates_text": "siglos I-II d.C.",
+                "page": 4,
+                "quote": "q",
+            }
+        ],
+        "structures": [
+            {
+                "type": "wall",
+                "period": "roman",
+                "description": "Muro de sillares",
+                "page": 4,
+                "quote": "q",
+            }
+        ],
+        "finds": [
+            {
+                "category": "ceramics",
+                "period": "roman",
+                "description": "Ceramica comun",
+                "page": 5,
+                "quote": "q",
+            }
+        ],
+        "location": {
+            "lat": 37.5,
+            "lon": -4.5,
+            "precision": "printed_coordinates",
+            "printed_coordinates": sourced("37 30 N 4 30 W"),
+            "address": None,
+        },
+        "catalogue": None,
+        "summary": "Excavacion de un solar. Se documento un muro romano.",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_valid_record_parses() -> None:
+    record = ExcavationRecord.model_validate(make_record())
+    assert record.site_names[0].value == "Villa de Prueba"
+    assert record.intervention_type.value is InterventionType.EXCAVATION
+    assert record.periods[0].period is Period.ROMAN
+
+
+def test_page_must_be_at_least_one() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(municipality=sourced("X", page=0)))
+
+
+def test_page_must_be_at_least_one_on_list_items() -> None:
+    data = make_record()
+    finds = data["finds"]
+    assert isinstance(finds, list)
+    finds[0]["page"] = 0
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(data)
+
+
+def test_quote_is_kept_out_of_published_output() -> None:
+    record = ExcavationRecord.model_validate(make_record())
+    assert record.municipality.quote == "texto inventado"
+    assert "quote" not in json.dumps(record.model_dump(mode="json"))
+
+
+def test_period_dates_must_be_ordered() -> None:
+    periods = [{"period": "roman", "date_from": 200, "date_to": 50, "page": 4, "quote": "q"}]
+    with pytest.raises(ValidationError, match="date_from"):
+        ExcavationRecord.model_validate(make_record(periods=periods))
+
+
+def test_period_dates_may_be_before_common_era_and_partial() -> None:
+    periods = [
+        {"period": "protohistoric", "date_from": -1500, "page": 2, "quote": "q"},
+        {"period": "islamic", "page": 2, "quote": "q"},
+    ]
+    record = ExcavationRecord.model_validate(make_record(periods=periods))
+    assert record.periods[0].date_to is None
+
+
+def test_a_period_is_listed_once() -> None:
+    periods = [
+        {"period": "roman", "page": 2, "quote": "q"},
+        {"period": "roman", "page": 3, "quote": "q"},
+    ]
+    with pytest.raises(ValidationError, match="once"):
+        ExcavationRecord.model_validate(make_record(periods=periods))
+
+
+@pytest.mark.parametrize(("lat", "lon"), [(91.0, 0.0), (-91.0, 0.0), (0.0, 181.0), (0.0, -181.0)])
+def test_coordinates_must_be_in_range(lat: float, lon: float) -> None:
+    location = {"lat": lat, "lon": lon, "precision": "site_named"}
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(location=location))
+
+
+def test_lat_and_lon_come_together() -> None:
+    location = {"lat": 37.5, "precision": "municipality"}
+    with pytest.raises(ValidationError, match="together"):
+        ExcavationRecord.model_validate(make_record(location=location))
+
+
+def test_printed_coordinates_precision_needs_the_printed_text() -> None:
+    location = {"lat": 37.5, "lon": -4.5, "precision": "printed_coordinates"}
+    with pytest.raises(ValidationError, match="printed"):
+        ExcavationRecord.model_validate(make_record(location=location))
+
+
+def test_address_precision_needs_an_address() -> None:
+    location = {"precision": "address"}
+    with pytest.raises(ValidationError, match="address"):
+        ExcavationRecord.model_validate(make_record(location=location))
+
+
+def test_municipality_precision_needs_no_coordinates() -> None:
+    record = ExcavationRecord.model_validate(make_record(location={"precision": "municipality"}))
+    assert record.location.precision is LocationPrecision.MUNICIPALITY
+    assert record.location.lat is None
+
+
+def test_at_least_one_site_name() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(site_names=[]))
+
+
+def test_a_survey_may_list_many_sites() -> None:
+    sites = [sourced(f"Sitio {i}", page=3 + i) for i in range(5)]
+    record = ExcavationRecord.model_validate(
+        make_record(site_names=sites, location={"precision": "municipality"})
+    )
+    assert len(record.site_names) == 5
+
+
+def test_summary_length_is_capped() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(summary="x" * 601))
+    ExcavationRecord.model_validate(make_record(summary="x" * 600))
+
+
+def test_summary_is_not_empty() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(summary=""))
+
+
+def test_negative_outcome_may_have_empty_lists() -> None:
+    record = ExcavationRecord.model_validate(
+        make_record(outcome=sourced("negative"), periods=[], structures=[], finds=[])
+    )
+    assert record.outcome.value is Outcome.NEGATIVE
+
+
+def test_negative_outcome_cannot_list_structures() -> None:
+    with pytest.raises(ValidationError, match="negative"):
+        ExcavationRecord.model_validate(make_record(outcome=sourced("negative")))
+
+
+def test_unknown_enum_value_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(intervention_type=sourced("dig")))
+
+
+def test_catalogue_link_needs_an_id_or_a_printed_url() -> None:
+    with pytest.raises(ValidationError, match="catalogue"):
+        ExcavationRecord.model_validate(make_record(catalogue={}))
+    record = ExcavationRecord.model_validate(make_record(catalogue={"iaph_id": "20157"}))
+    assert record.catalogue is not None
+
+
+@pytest.mark.parametrize(
+    "enum",
+    [Period, InterventionType, Modality, Outcome, FindCategory, StructureType, LocationPrecision],
+)
+def test_every_list_value_has_both_labels(enum: type[StrEnum]) -> None:
+    for member in enum:
+        label = LABELS[member]
+        assert label.es.strip()
+        assert label.en.strip()
+
+
+def test_enum_values_are_stable_ascii_identifiers() -> None:
+    for enum in (
+        Period,
+        InterventionType,
+        Modality,
+        FindCategory,
+        StructureType,
+        LocationPrecision,
+    ):
+        for member in enum:
+            assert member.value.isascii()
+            assert member.value == member.value.lower()
+
+
+def test_committed_json_schema_is_up_to_date() -> None:
+    assert SCHEMA_PATH.read_text(encoding="utf-8") == record_json_schema()
