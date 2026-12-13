@@ -20,6 +20,7 @@ from estratos.record import (
 )
 
 QUOTE = "cita inventada del informe"
+DOC_PATH = Path(__file__).parent.parent / "docs" / "record-form.md"
 SCHEMA_PATH = Path(__file__).parent.parent / "schemas" / "record.schema.json"
 
 
@@ -394,3 +395,19 @@ def test_building_analysis_technique_exists() -> None:
 def test_modality_stays_a_single_value() -> None:
     with pytest.raises(ValidationError):
         ExcavationRecord.model_validate(make_record(modality=sourced(["urgent"])))
+
+
+@pytest.mark.parametrize("enum", ALL_ENUMS)
+def test_form_doc_lists_every_fixed_list_value(enum: type[StrEnum]) -> None:
+    doc = DOC_PATH.read_text(encoding="utf-8")
+    for member in enum:
+        assert f"`{member.value}`" in doc, member
+
+
+def test_form_doc_has_coding_rules_and_no_stale_counts() -> None:
+    doc = DOC_PATH.read_text(encoding="utf-8")
+    assert "## Coding rules" in doc
+    assert "intervention_types" in doc
+    assert "`intervention_type`" not in doc
+    assert "not yet valid" in doc
+    assert " of 10" not in doc

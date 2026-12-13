@@ -95,7 +95,7 @@ Fields **(call, to be refined against 10 real reports before the form is frozen)
 
 - Identity: AAA identifier, handle URL, title, authors, campaign year, publication year (from metadata, not extracted).
 - Site name or names; municipality; address or plot when urban.
-- Intervention type (preventive, urgent, systematic, survey, monitoring, other) and its stated cause.
+- Techniques (a list: excavation, survey, monitoring, building analysis, other) and modality (preventive, urgent, systematic, other) are separate fields, with the stated cause. Outcome (positive, negative, not stated) says whether remains were found. (revised 2026-12-13 after the form freeze)
 - Periods present, from a fixed list (Prehistoric, Protohistoric/Iberian, Roman, Late Antique, Islamic, Medieval Christian, Modern, Contemporary), each with any dates the report gives.
 - Structures found (type, period, short description).
 - Finds, by category (ceramics, coins, inscriptions, human remains, and so on) with period.
