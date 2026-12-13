@@ -89,21 +89,24 @@ Each stage reads the previous stage's stored output and can be re-run alone. **(
 
 ### The record
 
+The fixed lists and the coding rules are defined only in `docs/record-form.md`; this spec does not repeat them.
+
 One record per excavation (intervention). A report normally yields one. A survey report covering many sites yields one record that lists the site names and is located at municipality level. Grouping several reports of the same site into one site page is done through the shared catalogue link, and only where that link exists. **(call, accepted)**
 
 Fields **(call, to be refined against 10 real reports before the form is frozen)**:
 
 - Identity: AAA identifier, handle URL, title, authors, campaign year, publication year (from metadata, not extracted).
 - Site name or names; municipality; address or plot when urban.
-- Intervention type (preventive, urgent, systematic, survey, monitoring, other) and its stated cause.
-- Periods present, from a fixed list (Prehistoric, Protohistoric/Iberian, Roman, Late Antique, Islamic, Medieval Christian, Modern, Contemporary), each with any dates the report gives.
+- Techniques (a list) and modality are separate fields, with the stated cause. Outcome is the report's own verdict on whether remains were documented; `mixed` only when the report itself gives both results for different zones. Techniques are cited one by one. (revised 2026-12-13 after the form freeze)
+- Periods present, from a fixed list, each with any dates the report gives and whether the period is evidenced by occupation or by finds only. (revised 2026-12-13 after the form freeze)
+- Fieldwork years: the years the report prints for the fieldwork, cited; they can differ from the repository's campaign year. (revised 2026-12-13 after the form freeze)
 - Structures found (type, period, short description).
-- Finds, by category (ceramics, coins, inscriptions, human remains, and so on) with period.
+- Finds, by category, with period.
 - Location: coordinates when the report prints them; otherwise geocoded from the address; otherwise the municipality centre. A precision level says which.
 - Catalogue link: the matching IAPH item, or none.
 - A two-sentence neutral summary written from the extracted fields.
 
-Language **(call, accepted)**: free-text values stay in Spanish, the source language. Fixed lists (periods, intervention types, find categories) have Spanish and English labels. Nothing is translated at extraction time.
+Language **(call, accepted)**: free-text values stay in Spanish, the source language. Fixed lists have Spanish and English labels. Nothing is translated at extraction time.
 
 ### Measuring accuracy
 

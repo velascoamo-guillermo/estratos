@@ -1,0 +1,673 @@
+{
+  "$defs": {
+    "CatalogueLink": {
+      "properties": {
+        "iaph_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Iaph Id"
+        },
+        "iaph_url": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sourced_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "CatalogueLink",
+      "type": "object"
+    },
+    "FieldworkYears": {
+      "description": "The years the report prints for the fieldwork (not the repository's campaign year).",
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "start": {
+          "maximum": 2100,
+          "minimum": 1900,
+          "title": "Start",
+          "type": "integer"
+        },
+        "end": {
+          "maximum": 2100,
+          "minimum": 1900,
+          "title": "End",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "start",
+        "end"
+      ],
+      "title": "FieldworkYears",
+      "type": "object"
+    },
+    "Find": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/FindCategory"
+        },
+        "period": {
+          "$ref": "#/$defs/Period"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "category",
+        "period",
+        "description"
+      ],
+      "title": "Find",
+      "type": "object"
+    },
+    "FindCategory": {
+      "enum": [
+        "ceramics",
+        "coins",
+        "inscriptions",
+        "human_remains",
+        "lithics",
+        "metal",
+        "glass",
+        "fauna",
+        "botanical",
+        "architectural",
+        "other"
+      ],
+      "title": "FindCategory",
+      "type": "string"
+    },
+    "Identity": {
+      "properties": {
+        "handle": {
+          "title": "Handle",
+          "type": "string"
+        },
+        "aaa_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Aaa Id"
+        },
+        "handle_url": {
+          "title": "Handle Url",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "authors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Authors",
+          "type": "array"
+        },
+        "campaign_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Campaign Year"
+        },
+        "issued_year": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Issued Year"
+        }
+      },
+      "required": [
+        "handle",
+        "aaa_id",
+        "handle_url",
+        "title",
+        "authors",
+        "campaign_year",
+        "issued_year"
+      ],
+      "title": "Identity",
+      "type": "object"
+    },
+    "InterventionType": {
+      "enum": [
+        "excavation",
+        "survey",
+        "monitoring",
+        "building_analysis",
+        "conservation",
+        "rock_art_study",
+        "materials_study",
+        "other"
+      ],
+      "title": "InterventionType",
+      "type": "string"
+    },
+    "Location": {
+      "properties": {
+        "lat": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lat"
+        },
+        "lon": {
+          "anyOf": [
+            {
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lon"
+        },
+        "precision": {
+          "$ref": "#/$defs/LocationPrecision"
+        },
+        "printed_coordinates": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sourced_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sourced_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "precision"
+      ],
+      "title": "Location",
+      "type": "object"
+    },
+    "LocationPrecision": {
+      "enum": [
+        "printed_coordinates",
+        "address",
+        "site_named",
+        "municipality"
+      ],
+      "title": "LocationPrecision",
+      "type": "string"
+    },
+    "Modality": {
+      "enum": [
+        "preventive",
+        "urgent",
+        "systematic",
+        "one_off",
+        "other"
+      ],
+      "title": "Modality",
+      "type": "string"
+    },
+    "Outcome": {
+      "enum": [
+        "positive",
+        "negative",
+        "mixed",
+        "not_stated"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "Period": {
+      "enum": [
+        "prehistoric",
+        "protohistoric",
+        "roman",
+        "late_antique",
+        "islamic",
+        "medieval_christian",
+        "medieval_unspecified",
+        "modern",
+        "contemporary",
+        "undetermined"
+      ],
+      "title": "Period",
+      "type": "string"
+    },
+    "PeriodEntry": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "period": {
+          "$ref": "#/$defs/Period"
+        },
+        "evidence": {
+          "$ref": "#/$defs/PeriodEvidence"
+        },
+        "date_from": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date From"
+        },
+        "date_to": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Date To"
+        },
+        "dates_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dates Text"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "period",
+        "evidence"
+      ],
+      "title": "PeriodEntry",
+      "type": "object"
+    },
+    "PeriodEvidence": {
+      "enum": [
+        "occupation",
+        "finds_only"
+      ],
+      "title": "PeriodEvidence",
+      "type": "string"
+    },
+    "Sourced_InterventionType_": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/InterventionType"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "value"
+      ],
+      "title": "Sourced[InterventionType]",
+      "type": "object"
+    },
+    "Sourced_Modality_": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Modality"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "value"
+      ],
+      "title": "Sourced[Modality]",
+      "type": "object"
+    },
+    "Sourced_Outcome_": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Outcome"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "value"
+      ],
+      "title": "Sourced[Outcome]",
+      "type": "object"
+    },
+    "Sourced_str_": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "value"
+      ],
+      "title": "Sourced[str]",
+      "type": "object"
+    },
+    "Structure": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "minLength": 3,
+          "title": "Quote",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/StructureType"
+        },
+        "period": {
+          "$ref": "#/$defs/Period"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "individuals": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Individuals"
+        }
+      },
+      "required": [
+        "page",
+        "quote",
+        "type",
+        "period",
+        "description"
+      ],
+      "title": "Structure",
+      "type": "object"
+    },
+    "StructureType": {
+      "enum": [
+        "wall",
+        "floor",
+        "hearth",
+        "burial",
+        "well_or_cistern",
+        "pit",
+        "road",
+        "water_works",
+        "dwelling",
+        "religious",
+        "bridge",
+        "kiln",
+        "defence",
+        "production",
+        "mining",
+        "other"
+      ],
+      "title": "StructureType",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "identity": {
+      "$ref": "#/$defs/Identity"
+    },
+    "site_names": {
+      "items": {
+        "$ref": "#/$defs/Sourced_str_"
+      },
+      "minItems": 1,
+      "title": "Site Names",
+      "type": "array"
+    },
+    "municipality": {
+      "$ref": "#/$defs/Sourced_str_"
+    },
+    "fieldwork_years": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FieldworkYears"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "intervention_types": {
+      "items": {
+        "$ref": "#/$defs/Sourced_InterventionType_"
+      },
+      "minItems": 1,
+      "title": "Intervention Types",
+      "type": "array"
+    },
+    "modality": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Sourced_Modality_"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cause": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Sourced_str_"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "outcome": {
+      "$ref": "#/$defs/Sourced_Outcome_"
+    },
+    "periods": {
+      "items": {
+        "$ref": "#/$defs/PeriodEntry"
+      },
+      "title": "Periods",
+      "type": "array"
+    },
+    "structures": {
+      "items": {
+        "$ref": "#/$defs/Structure"
+      },
+      "title": "Structures",
+      "type": "array"
+    },
+    "finds": {
+      "items": {
+        "$ref": "#/$defs/Find"
+      },
+      "title": "Finds",
+      "type": "array"
+    },
+    "location": {
+      "$ref": "#/$defs/Location"
+    },
+    "catalogue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CatalogueLink"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "summary": {
+      "maxLength": 600,
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    }
+  },
+  "required": [
+    "identity",
+    "site_names",
+    "municipality",
+    "intervention_types",
+    "outcome",
+    "periods",
+    "structures",
+    "finds",
+    "location",
+    "summary"
+  ],
+  "title": "ExcavationRecord",
+  "type": "object"
+}

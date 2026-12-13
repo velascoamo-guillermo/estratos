@@ -57,6 +57,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "pydantic" },
     { name = "pypdf" },
     { name = "typer" },
 ]
@@ -73,6 +74,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pypdf", specifier = ">=7.3.1" },
     { name = "typer", specifier = ">=0.29.3" },
 ]
