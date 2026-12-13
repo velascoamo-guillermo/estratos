@@ -149,6 +149,7 @@
         "excavation",
         "survey",
         "monitoring",
+        "building_analysis",
         "other"
       ],
       "title": "InterventionType",
@@ -318,29 +319,6 @@
       "title": "PeriodEntry",
       "type": "object"
     },
-    "Sourced_InterventionType_": {
-      "properties": {
-        "page": {
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "quote": {
-          "default": "",
-          "title": "Quote",
-          "type": "string"
-        },
-        "value": {
-          "$ref": "#/$defs/InterventionType"
-        }
-      },
-      "required": [
-        "page",
-        "value"
-      ],
-      "title": "Sourced[InterventionType]",
-      "type": "object"
-    },
     "Sourced_Modality_": {
       "properties": {
         "page": {
@@ -385,6 +363,33 @@
         "value"
       ],
       "title": "Sourced[Outcome]",
+      "type": "object"
+    },
+    "Sourced_list_InterventionType__": {
+      "properties": {
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "quote": {
+          "default": "",
+          "title": "Quote",
+          "type": "string"
+        },
+        "value": {
+          "items": {
+            "$ref": "#/$defs/InterventionType"
+          },
+          "title": "Value",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page",
+        "value"
+      ],
+      "title": "Sourced[list[InterventionType]]",
       "type": "object"
     },
     "Sourced_str_": {
@@ -476,8 +481,8 @@
     "municipality": {
       "$ref": "#/$defs/Sourced_str_"
     },
-    "intervention_type": {
-      "$ref": "#/$defs/Sourced_InterventionType_"
+    "intervention_types": {
+      "$ref": "#/$defs/Sourced_list_InterventionType__"
     },
     "modality": {
       "anyOf": [
@@ -550,7 +555,7 @@
     "identity",
     "site_names",
     "municipality",
-    "intervention_type",
+    "intervention_types",
     "outcome",
     "periods",
     "structures",

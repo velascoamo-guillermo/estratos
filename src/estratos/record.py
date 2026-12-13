@@ -30,6 +30,7 @@ class InterventionType(StrEnum):
     EXCAVATION = "excavation"
     SURVEY = "survey"
     MONITORING = "monitoring"
+    BUILDING_ANALYSIS = "building_analysis"
     OTHER = "other"
 
 
@@ -94,6 +95,9 @@ LABELS: dict[StrEnum, Label] = {
     ),
     InterventionType.SURVEY: Label("Prospección", "Survey"),
     InterventionType.MONITORING: Label("Control de movimiento de tierras", "Earthworks monitoring"),
+    InterventionType.BUILDING_ANALYSIS: Label(
+        "Análisis de estructuras en pie", "Analysis of standing structures"
+    ),
     InterventionType.OTHER: Label("Otra", "Other"),
     Modality.PREVENTIVE: Label("Preventiva", "Preventive"),
     Modality.URGENT: Label("De urgencia", "Urgent"),
@@ -220,7 +224,7 @@ class ExcavationRecord(BaseModel):
     identity: Identity
     site_names: list[Sourced[str]] = Field(min_length=1)
     municipality: Sourced[str]
-    intervention_type: Sourced[InterventionType]
+    intervention_types: Sourced[list[InterventionType]]
     modality: Sourced[Modality] | None = None
     cause: Sourced[str] | None = None
     outcome: Sourced[Outcome]
@@ -233,6 +237,11 @@ class ExcavationRecord(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> "ExcavationRecord":
+        techniques = self.intervention_types.value
+        if not techniques:
+            raise ValueError("at least one intervention type is required")
+        if len(techniques) != len(set(techniques)):
+            raise ValueError("intervention types must not contain duplicates")
         seen = [entry.period for entry in self.periods]
         if len(seen) != len(set(seen)):
             raise ValueError("each period is listed once")

@@ -38,7 +38,7 @@ def make_record(**overrides: object) -> dict[str, object]:
         },
         "site_names": [sourced("Villa de Prueba")],
         "municipality": sourced("Villanueva del Ejemplo"),
-        "intervention_type": sourced("excavation"),
+        "intervention_types": sourced(["excavation"]),
         "modality": sourced("preventive"),
         "cause": sourced("Construccion de un sotano"),
         "outcome": sourced("positive"),
@@ -87,7 +87,7 @@ def make_record(**overrides: object) -> dict[str, object]:
 def test_valid_record_parses() -> None:
     record = ExcavationRecord.model_validate(make_record())
     assert record.site_names[0].value == "Villa de Prueba"
-    assert record.intervention_type.value is InterventionType.EXCAVATION
+    assert record.intervention_types.value == [InterventionType.EXCAVATION]
     assert record.periods[0].period is Period.ROMAN
 
 
@@ -204,7 +204,7 @@ def test_negative_outcome_cannot_list_structures() -> None:
 
 def test_unknown_enum_value_is_rejected() -> None:
     with pytest.raises(ValidationError):
-        ExcavationRecord.model_validate(make_record(intervention_type=sourced("dig")))
+        ExcavationRecord.model_validate(make_record(intervention_types=sourced(["dig"])))
 
 
 def test_catalogue_link_needs_an_id_or_a_printed_url() -> None:
@@ -241,3 +241,34 @@ def test_enum_values_are_stable_ascii_identifiers() -> None:
 
 def test_committed_json_schema_is_up_to_date() -> None:
     assert SCHEMA_PATH.read_text(encoding="utf-8") == record_json_schema()
+
+
+def test_techniques_are_a_list_and_may_combine() -> None:
+    record = ExcavationRecord.model_validate(
+        make_record(intervention_types=sourced(["survey", "excavation"]))
+    )
+    assert record.intervention_types.value == [
+        InterventionType.SURVEY,
+        InterventionType.EXCAVATION,
+    ]
+
+
+def test_techniques_cannot_be_empty() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(intervention_types=sourced([])))
+
+
+def test_techniques_cannot_repeat() -> None:
+    with pytest.raises(ValidationError, match="duplicate"):
+        ExcavationRecord.model_validate(
+            make_record(intervention_types=sourced(["survey", "survey"]))
+        )
+
+
+def test_building_analysis_technique_exists() -> None:
+    assert InterventionType("building_analysis") is InterventionType.BUILDING_ANALYSIS
+
+
+def test_modality_stays_a_single_value() -> None:
+    with pytest.raises(ValidationError):
+        ExcavationRecord.model_validate(make_record(modality=sourced(["urgent"])))
