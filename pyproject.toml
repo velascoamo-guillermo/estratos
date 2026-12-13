@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Harvest Andalusian excavation reports from a public OAI-PMH repository"
 readme = "README.md"
 authors = [
-    { name = "Guillermo Velasco", email = "velascoamo.guillermo@gmail.com" }
+    { name = "Guillermo Velasco" }
 ]
 requires-python = ">=3.13"
 dependencies = [
