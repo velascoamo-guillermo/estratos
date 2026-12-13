@@ -116,7 +116,7 @@ def test_pending_excludes_ok_and_local_lists_ok(store: Store, tmp_path: Path) ->
     path = tmp_path / "a.pdf"
     store.set_pdf_status("1/1", _PDF_A.url, "ok", path)
     assert store.pending_pdfs(province="Córdoba") == []
-    assert store.local_pdfs(province="Córdoba") == [("1/1", path)]
+    assert store.local_pdfs(province="Córdoba") == [("1/1", 0, path)]
     assert store.pending_pdfs(province="Sevilla") == [("1/2", _PDF_B)]
 
 
@@ -132,7 +132,7 @@ def test_upsert_keeps_download_status_of_unchanged_pdf(store: Store, tmp_path: P
     path = tmp_path / "b.pdf"
     store.set_pdf_status("1/4", _PDF_B.url, "ok", path)
     store.upsert_report(R_TWO_PDFS)
-    assert store.local_pdfs(province="Jaén") == [("1/4", path)]
+    assert store.local_pdfs(province="Jaén") == [("1/4", 0, path)]
     assert store.pending_pdfs(province="Jaén") == [("1/4", _PDF_A)]
     assert store.reports() == [R_TWO_PDFS]
 

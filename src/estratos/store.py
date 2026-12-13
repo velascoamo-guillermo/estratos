@@ -136,14 +136,14 @@ class Store:
         ).fetchall()
         return [(row[0], PdfFile(url=row[1], name=row[2], md5=row[3], size=row[4])) for row in rows]
 
-    def local_pdfs(self, *, province: str) -> list[tuple[str, Path]]:
+    def local_pdfs(self, *, province: str) -> list[tuple[str, int, Path]]:
         rows = self._db.execute(
-            "SELECT p.handle, p.local_path FROM pdfs p JOIN reports r ON r.handle = p.handle"
+            "SELECT p.handle, p.position, p.local_path FROM pdfs p JOIN reports r ON r.handle = p.handle"
             " WHERE r.province = ? AND p.status = 'ok' AND p.local_path IS NOT NULL"
             " ORDER BY r.rowid, p.position",
             (province,),
         ).fetchall()
-        return [(row[0], Path(row[1])) for row in rows]
+        return [(row[0], row[1], Path(row[2])) for row in rows]
 
     def reports(self, *, province: str | None = None) -> list[Report]:
         where, args = ("WHERE province = ?", (province,)) if province is not None else ("", ())

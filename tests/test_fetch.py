@@ -174,10 +174,10 @@ def test_fetch_pdfs_marks_status_and_continues(tmp_path: Path, sleeps: list[floa
     s = Store(db)
     try:
         assert s.pending_pdfs(province="Córdoba") == [("1/B", B)]
-        assert [(h, p.name) for h, p in s.local_pdfs(province="Córdoba")] == [
-            ("1/A", "1_A__1.pdf"),
-            ("1/C", "1_C__1.pdf"),
-            ("1/C", "1_C__2.pdf"),
+        assert [(h, i, p.name) for h, i, p in s.local_pdfs(province="Córdoba")] == [
+            ("1/A", 0, "1_A__1.pdf"),
+            ("1/C", 0, "1_C__1.pdf"),
+            ("1/C", 1, "1_C__2.pdf"),
         ]
     finally:
         s.close()
