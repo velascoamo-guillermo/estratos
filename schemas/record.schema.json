@@ -445,6 +445,19 @@
         "description": {
           "title": "Description",
           "type": "string"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
         }
       },
       "required": [

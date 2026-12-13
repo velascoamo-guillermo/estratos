@@ -168,7 +168,7 @@ def test_period_dates_may_be_before_common_era_and_partial() -> None:
         {"period": "protohistoric", "date_from": -1500, "page": 2, "quote": QUOTE},
         {"period": "islamic", "page": 2, "quote": QUOTE},
     ]
-    record = ExcavationRecord.model_validate(make_record(periods=periods))
+    record = ExcavationRecord.model_validate(make_record(periods=periods, structures=[], finds=[]))
     assert record.periods[0].date_to is None
 
 
@@ -302,6 +302,63 @@ def test_every_fixed_list_has_an_escape_value() -> None:
     assert InterventionType.OTHER and Modality.OTHER
     assert StructureType.OTHER and FindCategory.OTHER
     assert Period.UNDETERMINED and Outcome.NOT_STATED
+
+
+def _item(kind: str, value: str, period: str, **extra: object) -> dict[str, object]:
+    return {
+        kind: value,
+        "period": period,
+        "description": "Descripcion inventada",
+        "page": 4,
+        "quote": QUOTE,
+        **extra,
+    }
+
+
+def test_two_structures_cannot_share_type_and_period() -> None:
+    structures = [_item("type", "wall", "roman"), _item("type", "wall", "roman")]
+    with pytest.raises(ValidationError, match="structure"):
+        ExcavationRecord.model_validate(make_record(structures=structures))
+
+
+def test_structures_of_same_type_in_different_periods_are_fine() -> None:
+    periods = [
+        {"period": "roman", "page": 4, "quote": QUOTE},
+        {"period": "islamic", "page": 4, "quote": QUOTE},
+    ]
+    structures = [_item("type", "wall", "roman"), _item("type", "wall", "islamic")]
+    record = ExcavationRecord.model_validate(make_record(periods=periods, structures=structures))
+    assert len(record.structures) == 2
+
+
+def test_two_finds_cannot_share_category_and_period() -> None:
+    finds = [_item("category", "coins", "roman"), _item("category", "coins", "roman")]
+    with pytest.raises(ValidationError, match="find"):
+        ExcavationRecord.model_validate(make_record(finds=finds))
+
+
+def test_structure_period_must_be_listed_in_periods() -> None:
+    structures = [_item("type", "wall", "islamic")]
+    with pytest.raises(ValidationError, match="periods"):
+        ExcavationRecord.model_validate(make_record(structures=structures))
+
+
+def test_find_period_must_be_listed_in_periods() -> None:
+    finds = [_item("category", "coins", "modern")]
+    with pytest.raises(ValidationError, match="periods"):
+        ExcavationRecord.model_validate(make_record(finds=finds))
+
+
+def test_structure_count_is_optional_and_at_least_one() -> None:
+    ok = [_item("type", "burial", "roman", count=12)]
+    record = ExcavationRecord.model_validate(make_record(structures=ok))
+    assert record.structures[0].count == 12
+    assert ExcavationRecord.model_validate(make_record()).structures[0].count is None
+    for bad in (0, -3):
+        with pytest.raises(ValidationError):
+            ExcavationRecord.model_validate(
+                make_record(structures=[_item("type", "burial", "roman", count=bad)])
+            )
 
 
 def test_committed_json_schema_is_up_to_date() -> None:

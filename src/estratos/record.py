@@ -224,6 +224,7 @@ class Structure(Cited):
     type: StructureType
     period: Period
     description: str
+    count: int | None = Field(default=None, ge=1)
 
 
 class Find(Cited):
@@ -289,6 +290,15 @@ class ExcavationRecord(BaseModel):
         seen = [entry.period for entry in self.periods]
         if len(seen) != len(set(seen)):
             raise ValueError("each period is listed once")
+        structure_keys = [(item.type, item.period) for item in self.structures]
+        if len(structure_keys) != len(set(structure_keys)):
+            raise ValueError("no two structures may share a type and a period")
+        find_keys = [(item.category, item.period) for item in self.finds]
+        if len(find_keys) != len(set(find_keys)):
+            raise ValueError("no two finds may share a category and a period")
+        used = {item.period for item in self.structures} | {item.period for item in self.finds}
+        if not used <= set(seen):
+            raise ValueError("every period used by a structure or find must be listed in periods")
         if self.outcome.value is Outcome.NEGATIVE and (self.structures or self.finds):
             raise ValueError("a negative outcome cannot list structures or finds")
         return self
