@@ -30,7 +30,6 @@ class InterventionType(StrEnum):
     EXCAVATION = "excavation"
     SURVEY = "survey"
     MONITORING = "monitoring"
-    BUILDING_ANALYSIS = "building_analysis"
     OTHER = "other"
 
 
@@ -65,12 +64,10 @@ class StructureType(StrEnum):
     BURIAL = "burial"
     WELL_OR_CISTERN = "well_or_cistern"
     PIT = "pit"
-    KILN = "kiln"
     ROAD = "road"
     WATER_WORKS = "water_works"
     DWELLING = "dwelling"
     RELIGIOUS = "religious"
-    DEFENCE = "defence"
     BRIDGE = "bridge"
     OTHER = "other"
 
@@ -97,7 +94,6 @@ LABELS: dict[StrEnum, Label] = {
     ),
     InterventionType.SURVEY: Label("Prospección", "Survey"),
     InterventionType.MONITORING: Label("Control de movimiento de tierras", "Earthworks monitoring"),
-    InterventionType.BUILDING_ANALYSIS: Label("Análisis de edificio", "Building analysis"),
     InterventionType.OTHER: Label("Otra", "Other"),
     Modality.PREVENTIVE: Label("Preventiva", "Preventive"),
     Modality.URGENT: Label("De urgencia", "Urgent"),
@@ -117,17 +113,15 @@ LABELS: dict[StrEnum, Label] = {
         "Elementos constructivos y decorativos", "Architectural elements"
     ),
     FindCategory.OTHER: Label("Otros", "Other"),
-    StructureType.WALL: Label("Muro o cimentación", "Wall or foundation"),
+    StructureType.WALL: Label("Muro, cimentación o defensa", "Wall, foundation or defence"),
     StructureType.FLOOR: Label("Pavimento o mosaico", "Floor or mosaic"),
     StructureType.BURIAL: Label("Enterramiento", "Burial"),
     StructureType.WELL_OR_CISTERN: Label("Pozo, aljibe o cisterna", "Well or cistern"),
     StructureType.PIT: Label("Fosa, silo o basurero", "Pit, silo or refuse pit"),
-    StructureType.KILN: Label("Horno", "Kiln"),
     StructureType.ROAD: Label("Calle o calzada", "Street or road"),
     StructureType.WATER_WORKS: Label("Canalización o acueducto", "Channel or aqueduct"),
     StructureType.DWELLING: Label("Vivienda", "Dwelling"),
     StructureType.RELIGIOUS: Label("Edificio religioso", "Religious building"),
-    StructureType.DEFENCE: Label("Defensa (muralla, torre)", "Defence (wall, tower)"),
     StructureType.BRIDGE: Label("Puente", "Bridge"),
     StructureType.OTHER: Label("Otra", "Other"),
     LocationPrecision.PRINTED_COORDINATES: Label("Coordenadas impresas", "Printed coordinates"),

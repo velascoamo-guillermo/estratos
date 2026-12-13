@@ -149,7 +149,6 @@
         "excavation",
         "survey",
         "monitoring",
-        "building_analysis",
         "other"
       ],
       "title": "InterventionType",
@@ -451,12 +450,10 @@
         "burial",
         "well_or_cistern",
         "pit",
-        "kiln",
         "road",
         "water_works",
         "dwelling",
         "religious",
-        "defence",
         "bridge",
         "other"
       ],
