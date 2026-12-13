@@ -180,18 +180,35 @@ def test_text_command_continues_past_unreadable(tmp_path: Path) -> None:
     _seed(db, [good, bad])
     code, output = _text(db)
     assert code == 0
-    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=1"
+    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=1 missing=0"
     assert _quality(db) == {"good": 1, "unreadable": 1}
 
 
-def test_text_command_marks_missing_local_file_unreadable(tmp_path: Path) -> None:
+def test_text_command_skips_missing_local_file(tmp_path: Path) -> None:
     good = make_pdf(tmp_path, [SPANISH_PARAGRAPH * 2], "good.pdf")
     db = tmp_path / "t.db"
     _seed(db, [tmp_path / "gone.pdf", good])
     code, output = _text(db)
     assert code == 0
-    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=1"
-    assert _quality(db) == {"good": 1, "unreadable": 1}
+    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=1"
+    assert _quality(db) == {"good": 1}
+
+
+def test_text_force_with_missing_file_keeps_stored_text(tmp_path: Path) -> None:
+    doc = make_pdf(tmp_path, [SPANISH_PARAGRAPH * 2], "doc.pdf")
+    db = tmp_path / "t.db"
+    _seed(db, [doc])
+    assert _text(db)[0] == 0
+    doc.unlink()
+    code, output = _text(db, "--force")
+    assert code == 0
+    assert output.splitlines()[-1] == "good=0 poor=0 empty=0 unreadable=0 missing=1"
+    assert _quality(db) == {"good": 1}
+    store = Store(db)
+    try:
+        assert [p.page for p in store.pages("1/1")] == [1]
+    finally:
+        store.close()
 
 
 def test_text_command_stores_pages_and_counts_empty(tmp_path: Path) -> None:
@@ -201,7 +218,7 @@ def test_text_command_stores_pages_and_counts_empty(tmp_path: Path) -> None:
     _seed(db, [blank, good])
     code, output = _text(db)
     assert code == 0
-    assert output.splitlines()[-1] == "good=1 poor=0 empty=1 unreadable=0"
+    assert output.splitlines()[-1] == "good=1 poor=0 empty=1 unreadable=0 missing=0"
     store = Store(db)
     try:
         assert [p.page for p in store.pages("1/1")] == [1, 2]
@@ -214,9 +231,9 @@ def test_text_command_skips_processed_unless_forced(tmp_path: Path) -> None:
     good = make_pdf(tmp_path, [SPANISH_PARAGRAPH * 2], "good.pdf")
     db = tmp_path / "t.db"
     _seed(db, [good])
-    assert _text(db)[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0"
-    assert _text(db)[1].splitlines()[-1] == "good=0 poor=0 empty=0 unreadable=0"
-    assert _text(db, "--force")[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0"
+    assert _text(db)[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
+    assert _text(db)[1].splitlines()[-1] == "good=0 poor=0 empty=0 unreadable=0 missing=0"
+    assert _text(db, "--force")[1].splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
 
 
 def test_stats_prints_text_quality(tmp_path: Path) -> None:
@@ -240,7 +257,7 @@ def test_text_command_keeps_pages_around_a_failing_one(
     with caplog.at_level(logging.WARNING, logger="estratos.text"):
         code, output = _text(db)
     assert code == 0
-    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0"
+    assert output.splitlines()[-1] == "good=1 poor=0 empty=0 unreadable=0 missing=0"
     store = Store(db)
     try:
         pages = store.pages("1/1")

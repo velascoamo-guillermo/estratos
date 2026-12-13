@@ -107,7 +107,7 @@ def fetch_pdfs(
                 if i > 0:
                     _sleep(1.0)
                 name = f"{handle.replace('/', '_')}__{positions[(handle, pdf.url)]}.pdf"
-                path = dest_dir / name
+                path = (dest_dir / name).resolve()
                 if download_pdf(client, pdf, path):
                     store.set_pdf_status(handle, pdf.url, "ok", path)
                     ok += 1
@@ -129,9 +129,14 @@ def text(
     """Extract page-numbered text from downloaded PDFs and flag its quality."""
     store = Store(db)
     done: Counter[TextQuality] = Counter()
+    missing = 0
     try:
         for handle, index, path in store.local_pdfs(province=province):
             if not force and store.has_text(handle, index):
+                continue
+            if not path.exists():
+                # Not evidence about the PDF itself (wrong cwd, moved directory): store nothing.
+                missing += 1
                 continue
             try:
                 pages = extract_pages(path)
@@ -146,7 +151,7 @@ def text(
         store.close()
     typer.echo(
         f"good={done['good']} poor={done['poor']} empty={done['empty']}"
-        f" unreadable={done['unreadable']}"
+        f" unreadable={done['unreadable']} missing={missing}"
     )
 
 

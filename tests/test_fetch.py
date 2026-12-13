@@ -238,3 +238,21 @@ def test_fetch_pdfs_uses_position_in_report_and_province(
     assert code == 0
     assert output.splitlines()[-1] == "ok=1 failed=0 unverified=0"
     assert [p.name for p in out.iterdir()] == ["1_C__2.pdf"]
+
+
+@respx.mock
+def test_fetch_pdfs_stores_absolute_local_path(
+    tmp_path: Path, sleeps: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _seed(tmp_path, _report("1/A", A))
+    _mock_all()
+    monkeypatch.chdir(tmp_path)
+    code, _ = _fetch(db, Path("rel-pdfs"))
+    assert code == 0
+    s = Store(db)
+    try:
+        [(_, _, path)] = s.local_pdfs(province="Córdoba")
+    finally:
+        s.close()
+    assert path.is_absolute()
+    assert path == (tmp_path / "rel-pdfs" / "1_A__1.pdf").resolve()
