@@ -7,11 +7,14 @@ from typing import Annotated
 
 import httpx
 import typer
+from pydantic import ValidationError
 
 from estratos.fetch import download_pdf
+from estratos.keymerge import GROUPS, LIST_GROUPS, Comparison, compare, load_draft
 from estratos.keysplit import pick_key_split
 from estratos.models import Report, TextQuality
 from estratos.oai import HarvestError, SkipCounts, iter_reports
+from estratos.record import ExcavationRecord
 from estratos.sample import pick_sample
 from estratos.store import Store
 from estratos.text import UnreadablePdf, assess, extract_pages
@@ -237,3 +240,66 @@ def key_split(
     }
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     typer.echo(f"dev={len(split.dev)} heldout={len(split.heldout)} -> {out}")
+
+
+def _draft_path(root: Path, side: str, handle: str) -> Path:
+    return root / side / (handle.replace("/", "_") + ".json")
+
+
+@app.command("key-compare")
+def key_compare(
+    drafts: Annotated[Path, typer.Option(help="Folder with the a/ and b/ drafts.")] = Path(
+        "data/key-drafts"
+    ),
+    split: Annotated[Path, typer.Option(help="Answer-key split JSON.")] = Path(
+        "eval/key/split.json"
+    ),
+) -> None:
+    """Compare the two drafts of every key report. Prints counts only, never values."""
+    handles: list[str] = []
+    try:
+        split_data = json.loads(split.read_text())
+        for name in ("dev", "heldout"):
+            handles.extend(split_data[name])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        typer.echo(f"split file {split} is missing or lacks dev/heldout lists", err=True)
+        raise typer.Exit(1) from exc
+    comparisons: list[Comparison] = []
+    for handle in handles:
+        records: list[ExcavationRecord] = []
+        for side in ("a", "b"):
+            path = _draft_path(drafts, side, handle)
+            if not path.exists():
+                typer.echo(f"{handle}: draft {side} form is missing", err=True)
+                raise typer.Exit(1)
+            try:
+                records.append(load_draft(path))
+            except ValidationError as exc:
+                places = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
+                typer.echo(
+                    f"{handle}: draft {side} form is invalid at: {', '.join(places)}", err=True
+                )
+                raise typer.Exit(1) from exc
+        try:
+            comparison = compare(records[0], records[1])
+        except ValueError as exc:
+            typer.echo(f"{handle}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        comparisons.append(comparison.model_copy(update={"handle": handle}))
+
+    typer.echo("report  units  disagreements")
+    for c in comparisons:
+        off = sum(1 for d in c.diffs if d.status != "agree")
+        typer.echo(f"{c.handle}  {len(c.diffs)}  {off}")
+    typer.echo("group  units  disagreements")
+    for group in GROUPS:
+        diffs = [d for c in comparisons for d in c.diffs if d.group == group]
+        off = sum(1 for d in diffs if d.status != "agree")
+        typer.echo(f"{group}  {len(diffs)}  {off}")
+    typer.echo("list items  in both  in one only  agreement")
+    for group in LIST_GROUPS:
+        diffs = [d for c in comparisons for d in c.diffs if d.group == group]
+        both = sum(1 for d in diffs if d.status in ("agree", "differ"))
+        one = len(diffs) - both
+        pct = f"{100 * both / len(diffs):.0f}%" if diffs else "n/a"
+        typer.echo(f"{group}  {both}  {one}  {pct}")
