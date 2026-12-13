@@ -70,23 +70,27 @@ Location precision: `printed_coordinates`, `address`, `site_named`, `municipalit
 - Modern: 1492 to 1808.
 - Contemporary: 1808 onwards.
 
-**Outcome.** The report's own verdict on whether archaeological remains were documented, not whether a research question was answered. `mixed` only when the report itself states a positive result for some zones or plots and a negative one for others. A negative record may still list recent remains the report describes.
+**Outcome.** The report's own verdict on whether archaeological remains were documented, not whether a research question was answered. `mixed` only when the report itself states a positive result for some zones or plots and a negative one for others. A negative record may still list disused recent remains the report describes (see Structures).
 
-**Periods.** Each entry has `evidence`: `occupation` or `finds_only`. A period the report says was not occupied but whose sherds appear is `finds_only`. Periods mentioned only as historical background, from earlier campaigns or from neighbouring plots are not recorded. Geological or natural strata are not periods. Use the report's own period label, except when the report's own dates contradict that label under the boundaries above; then the dates win (reports sometimes write "modern" meaning recent). Material the report calls only "medieval" is `medieval_unspecified`.
+**Periods.** Each entry has `evidence`: `finds_only` if and only if the period is evidenced only by loose, surface or residual material, or the report says the place was not occupied in that period; otherwise `occupation` (structures, levels, fills or deposits), including when the report itself infers occupation from a surface scatter. The same rule applies to `undetermined`. A period the report names as a phase of the site's stratigraphic sequence is listed even when it consists only of fills (`occupation` unless the `finds_only` rule applies); the recent-remains rule only keeps such fills out of `structures` and `finds`. Periods mentioned only as historical background, from earlier campaigns or from neighbouring plots are not recorded. Geological or natural strata are not periods. Use the report's own period label, except when the report's own dates contradict that label under the boundaries above; then the dates win (reports sometimes write "modern" meaning recent). "Moderno" with no date printed, used for recent building material, is `contemporary` if the material itself (concrete, cement, industrial brick) shows it; otherwise keep the report's label. Material the report calls only "medieval" is `medieval_unspecified`.
 
 **Dates.** Century N is coded (N-1)*100+1 to N*100. "Early", "mid" or "end of" a century is coded as the whole century and the wording is kept in `dates_text`. "Not before" sets only `date_from`. A structure dated only relative to another is `undetermined`. Coordinates are kept exactly as printed; `lat` and `lon` are filled only by the later locating step, never by the coder.
 
-**Techniques.** Cite each technique separately. Mechanical removal of recent fill before hand excavation is part of `excavation`, not `monitoring`.
+**Techniques.** Cite each technique separately. Desk or archival research is not a technique. Mechanical removal of recent fill before hand excavation, or to expose structures, is part of `excavation`, not `monitoring` and not `conservation`; `conservation` needs consolidation, restoration or protective treatment.
 
-**Structures.** A cesspit is a `pit`. An ossuary is a `burial`. Later trenches and intrusions that cut the remains are not structures. The same monument with phases in several periods is one item per period. When the author offers alternative attributions, record the one the author prefers. Counts are only the report's printed totals for this intervention, never the coder's own tally.
+**Structures.** A cesspit is a `pit`. An ossuary is a `burial`. Later trenches and intrusions that cut the remains are not structures. The same monument with phases in several periods is one item per period. When the author offers alternative attributions, record the one the author prefers. `count` and `individuals` are a printed total, or the sum of printed sub-totals that together cover the whole intervention (per plot, per sector); never a tally of items the coder counted in the prose, and never a sub-total alone. A converted or reused structure is recorded under its original function in the period it was built; the later use goes in the description. Recent remains: record contemporary structures only when they are disused remains the report describes (for example foundations of a demolished building). Utilities and building fabric still in use, rubble, dumped fill and litter are not recorded.
 
-**Finds.** Modern rubbish and building rubble are not finds. Wall plaster and render belong in the wall's description. Worked wood goes under `botanical`. Stated absences are not recorded.
+**Finds.** Modern rubbish, building rubble, dumped fill and litter are not finds. Wall plaster and render belong in the wall's description. Worked wood goes under `botanical`. Stated absences are not recorded.
 
-**Site names.** `site_names` holds whatever the report uses to name the place of the intervention. When it has no other name, a planning-unit identifier or street address is the name and also goes in `address`. A tentative identification with a historical place is not a site name. Scoring compares names after lower-casing and removing accents and punctuation. A record matches when at least one name matches.
+**Site names.** `site_names` holds whatever the report uses to name the place of the intervention. When it has no other name, a planning-unit identifier or street address is the name and also goes in `address`. A tentative identification with a historical place, or a firm historical name for the town, is not a site name; site names are for the place of the intervention. Scoring compares names after lower-casing and removing accents and punctuation. A record matches when at least one name matches.
 
 **Location precision.** `printed_coordinates` when the report prints coordinates; `address` when it gives a street address, a cadastral plot or a planning-unit identifier; `site_named` when only a named site or place is given; `municipality` otherwise. A multi-site survey record is located at `municipality`.
 
-**Modality.** Use the report's own word (urgent, preventive, systematic, one-off); `other` when the report states a modality outside the list or none at all.
+**Modality.** Use the report's own word (urgent, preventive, systematic, one-off); `other` when the report states a modality outside the list or none at all. It may be taken from the heading of the volume section the article sits in, cited to that page.
+
+**Fieldwork years.** Only from the article's own text or its own heading, not from the volume's front matter.
+
+**Cause.** Stays empty unless the report states why the work was carried out; the promoter alone is not a cause.
 
 ## Deliberately not captured
 
@@ -104,10 +108,42 @@ The record is an index to the report, not a replacement for it. These are left o
 - Legal protection and file codes: administrative, not archaeological.
 - Results from earlier campaigns or neighbouring plots: they belong to other records.
 - Survey coverage: the area walked is read in the report.
+- Site condition and looting: damage is described in the report.
+- Whether finds were collected: the report states what happened to them.
+- Certainty of an interpretation: the record keeps the author's preferred reading, not its confidence.
+- Earlier chance finds: they belong to earlier records.
+- "At least" minimums: only printed totals are coded, not lower bounds.
+- Fieldwork months and days: only the years are indexed.
 
 ## Decisions
 
-The first version of these decisions cited counts from 10 hand-filled sample reports. A review found those forms were filled from keyword scans rather than full reads, so the counts are being recomputed from full reads and are not yet valid. The next step fills them in. Decisions that rested on the wrong counts have been removed. The ones below do not depend on a count.
+**How the counts were made.** All 10 sample reports were read page by page. Each form was filled with page-checked quotes and went through three rounds of rule changes (the rules above are the result). The work was done by agents and has not yet been checked by a person. The counts below are recomputed from the 10 final forms; each cell is the number of records, out of 10, that use the value at least once. They are aggregate numbers only.
+
+| Field | Used (records of 10) | Not used (0 of 10) |
+|---|---|---|
+| Technique | `excavation` 7, `monitoring` 3, `building_analysis` 2, `survey` 1 | `conservation`, `rock_art_study`, `materials_study`, `other` |
+| Modality | `preventive` 5, `urgent` 3, `systematic` 1, `one_off` 1 | `other`; 10 of 10 report a modality |
+| Outcome | `positive` 7, `negative` 2, `mixed` 1 | `not_stated` |
+| Location precision | `address` 5, `printed_coordinates` 2, `site_named` 2, `municipality` 1 | none |
+| Period (any evidence) | `contemporary` 7, `islamic` 7, `roman` 5, `undetermined` 4, `medieval_christian` 3, `modern` 2, `prehistoric` 2, `medieval_unspecified` 1 | `protohistoric`, `late_antique` |
+| Period with `occupation` | `contemporary` 6, `islamic` 6, `roman` 3, `undetermined` 2, `medieval_christian` 2, `modern` 2, `prehistoric` 1 | `protohistoric`, `late_antique`, `medieval_unspecified` |
+| Period with `finds_only` | `roman` 2, `undetermined` 2, `contemporary` 1, `islamic` 1, `medieval_christian` 1, `medieval_unspecified` 1, `prehistoric` 1 | `protohistoric`, `late_antique` |
+| Structure type | `wall` 5, `burial` 4, `other` 4, `dwelling` 3, `water_works` 3, `floor` 2, `road` 2, `bridge` 1, `hearth` 1, `pit` 1, `production` 1, `religious` 1, `well_or_cistern` 1 | `kiln`, `defence`, `mining` |
+| Find category | `ceramics` 9, `architectural` 6, `metal` 5, `human_remains` 4, `fauna` 3, `botanical` 2, `other` 2 | `coins`, `inscriptions`, `lithics`, `glass` |
+
+Other counts: 2 records print coordinates, 1 has a catalogue link, 7 have `fieldwork_years`, and 3 have an empty `cause`. Periods per record: min 1, median 3, max 6. Structures per record: min 0, median 3, max 9. Finds per record: min 0, median 4.5, max 7.
+
+Escape values in use: `other` for structures in 4 records, `other` for finds in 2, `undetermined` for periods in 4; `other` for technique and modality and `not_stated` for outcome in none.
+
+What the counts support:
+
+- **No list value is removed.** 15 values are used by 0 of 10 records (the "Not used" column, including the escape values `other` for technique and modality and `not_stated` for outcome). Ten reports from one repository are too few to call a value dead: several are periods or finds that other report types contain. Pruning waits for the 30-report answer key.
+- **Structure `other` is the one value to watch.** It is used in 4 of 10 records, more than most named types. The 30-report answer key should show whether a missing structure type explains it.
+- **`undetermined` stays.** 4 of 10 records need it, so it is not a rare escape.
+- **`finds_only` stays.** 4 of 10 records have at least one `finds_only` period, so the evidence field is doing real work.
+- **`cause` and `fieldwork_years` stay optional.** 3 of 10 records have no stated cause and 3 of 10 have no fieldwork years, so a required field would force invented values.
+- **`catalogue` stays optional.** Only 1 of 10 reports prints a catalogue link.
+- **Location precision needs no change.** All four values are used; `address` is the commonest.
 
 1. **Techniques and modality are separate fields.** The technique (what was done) and the legal frame (preventive, urgent, systematic) are different things and a report can state both. `intervention_types` is a list because one report can combine techniques; `modality` is a single optional value with an `other` escape.
 2. **Test pits count as excavation.** A separate value would split the same activity and make exact-match scoring noisy.

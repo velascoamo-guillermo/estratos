@@ -445,13 +445,15 @@ def test_form_doc_lists_every_fixed_list_value(enum: type[StrEnum]) -> None:
         assert f"`{member.value}`" in doc, member
 
 
-def test_form_doc_has_coding_rules_and_no_stale_counts() -> None:
+def test_form_doc_has_coding_rules_and_final_counts() -> None:
     doc = DOC_PATH.read_text(encoding="utf-8")
     assert "## Coding rules" in doc
     assert "intervention_types" in doc
     assert "`intervention_type`" not in doc
-    assert "not yet valid" in doc
-    assert " of 10" not in doc
+    assert "not yet valid" not in doc
+    assert "counts pending" not in doc
+    assert "recomputed from the 10 final forms" in doc
+    assert "has not yet been checked by a person" in doc
 
 
 def test_period_evidence_is_required_and_fixed() -> None:
