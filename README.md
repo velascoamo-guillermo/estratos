@@ -1,5 +1,7 @@
 # Estratos
 
+[![CI](https://github.com/velascoamo-guillermo/estratos/actions/workflows/ci.yml/badge.svg)](https://github.com/velascoamo-guillermo/estratos/actions/workflows/ci.yml)
+
 Harvests Andalusian archaeological excavation reports from a public OAI-PMH
 repository, stores their metadata in SQLite, downloads the PDFs and extracts text.
 
