@@ -10,7 +10,14 @@ import typer
 from pydantic import ValidationError
 
 from estratos.fetch import download_pdf
-from estratos.keymerge import GROUPS, LIST_GROUPS, Comparison, compare, load_draft
+from estratos.keymerge import (
+    GROUPS,
+    LIST_GROUPS,
+    Comparison,
+    DifferentReportsError,
+    compare,
+    load_draft,
+)
 from estratos.keysplit import pick_key_split
 from estratos.models import Report, TextQuality
 from estratos.oai import HarvestError, SkipCounts, iter_reports
@@ -260,7 +267,10 @@ def key_compare(
     try:
         split_data = json.loads(split.read_text())
         for name in ("dev", "heldout"):
-            handles.extend(split_data[name])
+            listed = split_data[name]
+            if not isinstance(listed, list) or not all(isinstance(h, str) for h in listed):
+                raise TypeError(f"{name} is not a list of handles")
+            handles.extend(listed)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         typer.echo(f"split file {split} is missing or lacks dev/heldout lists", err=True)
         raise typer.Exit(1) from exc
@@ -282,7 +292,7 @@ def key_compare(
                 raise typer.Exit(1) from exc
         try:
             comparison = compare(records[0], records[1])
-        except ValueError as exc:
+        except DifferentReportsError as exc:
             typer.echo(f"{handle}: {exc}", err=True)
             raise typer.Exit(1) from exc
         comparisons.append(comparison.model_copy(update={"handle": handle}))

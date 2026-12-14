@@ -51,6 +51,10 @@ class AssembleError(ValueError):
     """The decisions do not produce a valid record."""
 
 
+class DifferentReportsError(ValueError):
+    """The two drafts are of different reports."""
+
+
 class Side(BaseModel):
     value: JsonValue
     page: int | None
@@ -220,7 +224,7 @@ def _ordered_keys(ua: Mapping[str, _Unit], ub: Mapping[str, _Unit]) -> list[str]
 
 
 def _same_report(
-    a: ExcavationRecord, b: ExcavationRecord, error: type[ValueError] = ValueError
+    a: ExcavationRecord, b: ExcavationRecord, error: type[ValueError] = DifferentReportsError
 ) -> None:
     if a.identity.handle != b.identity.handle:
         raise error(f"drafts are of different reports: {a.identity.handle} and {b.identity.handle}")
@@ -400,11 +404,17 @@ def shared_error_rate(
     """Shared errors over the reports checked in full.
 
     A report counts when its handle is in `checked_in_full`, even with no decisions.
-    A decision key the comparison does not contain is an error.
+    A decision key the comparison does not contain is an error, and so is a handle in
+    `checked_in_full` or in `decisions` that matches no comparison.
     Agreed units without a decision are taken as correct.
     `trusted` needs at least one agreed unit and a rate not above the threshold.
     """
     counts: dict[str, list[int]] = {g: [0, 0, 0] for g in GROUPS}
+    handles = {c.handle for c in comparisons}
+    for handle in sorted(set(checked_in_full) - handles):
+        raise ValueError(f"{handle}: checked in full but matches no comparison")
+    for handle in sorted(set(decisions) - handles):
+        raise ValueError(f"{handle}: decisions for a report that matches no comparison")
     for comparison in comparisons:
         ds = decisions.get(comparison.handle, [])
         known = {d.key for d in comparison.diffs}

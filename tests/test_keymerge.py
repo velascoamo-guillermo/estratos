@@ -501,3 +501,50 @@ def test_cli_split_without_heldout(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "heldout" in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+def test_shared_error_unknown_checked_handle_rejected() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    with pytest.raises(ValueError, match="r1x"):
+        shared_error_rate([c], {}, {"r1", "r1x"})
+
+
+def test_shared_error_decisions_for_unknown_handle_rejected() -> None:
+    c = compare(rec(), rec()).model_copy(update={"handle": "r1"})
+    with pytest.raises(ValueError, match="r2"):
+        shared_error_rate([c], {"r2": [dec("outcome", "a", draft_error="both")]}, {"r1"})
+
+
+@pytest.mark.parametrize("bad", [{"dev": "9/1", "heldout": []}, {"dev": [], "heldout": "9/2"}])
+def test_cli_split_value_must_be_a_list(tmp_path: Path, bad: dict[str, object]) -> None:
+    drafts, _ = _setup(tmp_path, ["9/1"])
+    split = tmp_path / "bad-split.json"
+    split.write_text(json.dumps(bad))
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 1
+    assert "split" in result.output and "lists" in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_cli_split_list_of_non_strings_rejected(tmp_path: Path) -> None:
+    drafts, _ = _setup(tmp_path, ["9/1"])
+    split = tmp_path / "bad-split.json"
+    split.write_text(json.dumps({"dev": [1], "heldout": []}))
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_cli_unrelated_value_error_is_not_reported_as_different_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drafts, split = _setup(tmp_path, ["9/1"])
+
+    def boom(a: object, b: object) -> object:
+        raise ValueError("unrelated")
+
+    monkeypatch.setattr("estratos.cli.compare", boom)
+    result = runner.invoke(app, ["key-compare", "--drafts", str(drafts), "--split", str(split)])
+    assert "different reports" not in result.output
+    assert isinstance(result.exception, ValueError)
+    assert not isinstance(result.exception, SystemExit)
