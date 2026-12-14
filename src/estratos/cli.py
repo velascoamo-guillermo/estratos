@@ -3,7 +3,7 @@ import time
 from collections import Counter
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
 import typer
@@ -267,10 +267,13 @@ def key_compare(
     try:
         split_data = json.loads(split.read_text())
         for name in ("dev", "heldout"):
-            listed = split_data[name]
-            if not isinstance(listed, list) or not all(isinstance(h, str) for h in listed):
+            listed = cast(object, split_data[name])
+            if not isinstance(listed, list):
                 raise TypeError(f"{name} is not a list of handles")
-            handles.extend(listed)
+            for item in cast(list[object], listed):
+                if not isinstance(item, str):
+                    raise TypeError(f"{name} is not a list of handles")
+                handles.append(item)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         typer.echo(f"split file {split} is missing or lacks dev/heldout lists", err=True)
         raise typer.Exit(1) from exc
