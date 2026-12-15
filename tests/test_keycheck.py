@@ -11,7 +11,6 @@ from typing import cast
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from estratos import keycheck
 from estratos.keycheck import (
     CatalogueChoice,
     CheckState,
@@ -273,14 +272,14 @@ def test_save_state_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         replaced.append((src_, dst))
         real(src_, dst)
 
-    monkeypatch.setattr(keycheck.os, "replace", spy)
+    monkeypatch.setattr(os, "replace", spy)
     save_state(path, CheckState(reports={"9/1": ReportState()}))
     assert len(replaced) == 1
 
     def boom(src_: str, dst: str) -> None:
         raise OSError("disk")
 
-    monkeypatch.setattr(keycheck.os, "replace", boom)
+    monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
         save_state(path, CheckState())
     assert "9/1" in path.read_text() and path.read_text() != before

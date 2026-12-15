@@ -76,6 +76,15 @@ class ServerSetupError(KeyCheckError):
     """An input the server needs is missing or unusable."""
 
 
+class _Refused(Exception):
+    """A request to answer with an error status and a short message."""
+
+    def __init__(self, status: HTTPStatus, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
 @dataclass(frozen=True)
 class _Source:
     """What the server was started with. The state file is read again on every request."""
@@ -169,6 +178,13 @@ def make_server(
     stored = ensure_full_check(full_check, handles, FULL_CHECK_SEED)
     reports = load_key_reports(split, drafts, stored)
     source = _Source(reports, dev, _local_pdfs(db, province), state, key_out, log_out)
+    if state.exists():  # a crash between saving the state and writing the outputs
+        try:
+            write_outputs(reports, load_state(state), key_out, log_out)
+        except (AssembleError, OSError) as exc:
+            raise ServerSetupError(
+                "the key and the log could not be rewritten from the state"
+            ) from exc
     return KeyCheckServer(port, source)
 
 
@@ -321,37 +337,41 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self._body()
-            if body is None:
-                return
             if match.group(2) == "decisions":
                 self._decide(index, body)
             else:
                 self._done(index)
+        except _Refused as refused:
+            self._error(refused.status, refused.message)
+        except RecursionError:  # a body nested too deeply is the client's mistake
+            self._error(HTTPStatus.BAD_REQUEST, "the body is nested too deeply")
         except Exception as exc:  # noqa: BLE001 - one short line and a generic 500
             self._internal_error(exc)
 
     def _error(self, status: HTTPStatus, message: str, **extra: JsonValue) -> None:
         self._reply(status, json.dumps({"error": message, **extra}).encode(), "application/json")
 
-    def _body(self) -> JsonValue | None:
-        """The JSON body, or None after an error reply."""
+    def _body(self) -> JsonValue:
+        """The JSON body; `_Refused` for a body that cannot be read."""
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None or self.headers.get("Transfer-Encoding") is not None:
+            self.close_connection = True
+            raise _Refused(HTTPStatus.LENGTH_REQUIRED, "the body needs a Content-Length")
         try:
-            length = int(self.headers.get("Content-Length") or "0")
+            length = int(raw_length)
         except ValueError:
             length = -1
         if length < 0:
-            self._error(HTTPStatus.BAD_REQUEST, "the body length is not valid")
-            return None
+            self.close_connection = True
+            raise _Refused(HTTPStatus.BAD_REQUEST, "the body length is not valid")
         if length > MAX_BODY:
             self.close_connection = True
             self.rfile.read(min(length, 16 * MAX_BODY))
-            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "the body is too large")
-            return None
+            raise _Refused(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "the body is too large")
         try:
-            return cast(JsonValue, json.loads(self.rfile.read(length) or b"null"))
-        except ValueError:
-            self._error(HTTPStatus.BAD_REQUEST, "the body is not valid JSON")
-            return None
+            return cast(JsonValue, json.loads(self.rfile.read(length)))
+        except ValueError as exc:  # RecursionError is not one: do_POST answers it
+            raise _Refused(HTTPStatus.BAD_REQUEST, "the body is not valid JSON") from exc
 
     def _decide(self, index: int, body: JsonValue) -> None:
         source = self.server.source

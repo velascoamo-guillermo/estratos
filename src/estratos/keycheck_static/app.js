@@ -90,7 +90,16 @@ function showPage(page) {
     title: "Report PDF",
     src: "/pdf/" + view.index + "/" + view.file + "#page=" + page,
   });
+  frame.addEventListener("load", focusPage); // a viewer that takes the focus gives it back
   $("pdf").replaceWith(frame);
+  focusPage();
+}
+
+// Keys are read on the page itself: take the focus back from a checkbox, a button, a closed
+// form or a viewer.
+function focusPage() {
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  window.focus();
 }
 
 function pageButton(page) {
@@ -353,7 +362,7 @@ function openEdit(key) {
 function closeEdit() {
   view.editing = null;
   renderTable();
-  document.activeElement.blur();
+  focusPage();
 }
 
 // ------------------------------------------------------------ talking to the server
@@ -551,6 +560,7 @@ const SHORTCUTS = [
 
 function toggleHelp(show) {
   $("help").hidden = show === undefined ? !$("help").hidden : !show;
+  if ($("help").hidden) focusPage();
 }
 
 function handleKey(key) {
@@ -581,6 +591,8 @@ function handleKey(key) {
   }
 }
 
+// Only the edit form's fields take typed text; the checkbox and the buttons leave the keys alone.
+const TEXT_ENTRY = "form.edit input, form.edit select, form.edit textarea";
 const KEYS = new Set(["j", "k", "1", "a", "2", "b", "e", "x", "u", "]", "["]);
 
 document.addEventListener("keydown", (event) => {
@@ -589,7 +601,7 @@ document.addEventListener("keydown", (event) => {
     else if (view.editing) closeEdit();
     return;
   }
-  const typing = event.target.closest && event.target.closest("input, select, textarea");
+  const typing = event.target.closest && event.target.closest(TEXT_ENTRY);
   if (event.ctrlKey && event.key === "Enter") {
     if (typing || !view.detail) return; // inside a form Ctrl+Enter saves the edit instead
     event.preventDefault();
@@ -619,6 +631,7 @@ async function start() {
     view.showAll = event.target.checked;
     view.cursor = firstUndecided();
     renderTable();
+    focusPage();
   });
   view.reports = await getJson("/api/reports");
   const wanted = /report=([0-9]+)/.exec(location.hash);

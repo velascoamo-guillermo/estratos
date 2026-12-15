@@ -382,9 +382,11 @@ def key_stats(
 ) -> None:
     """Print the shared-error rate of the answer key as counts. Never prints a value."""
     try:
-        if not full_check.is_file():
-            raise KeyCheckError("the full-check list is missing: run key-check once first")
-        stored = ensure_full_check(full_check, load_split(split), FULL_CHECK_SEED)
+        handles = load_split(split)
+        # Without the kept list nothing is counted yet: still a report, not an error.
+        stored = (
+            ensure_full_check(full_check, handles, FULL_CHECK_SEED) if full_check.is_file() else []
+        )
         reports = load_key_reports(split, drafts, stored)
         checks = load_state(state)
     except (KeyCheckError, OSError) as exc:
@@ -392,6 +394,8 @@ def key_stats(
         raise typer.Exit(1) from exc
     stats = shared_error_stats(reports, checks)
     done = progress(reports, checks)
+    if not full_check.is_file():
+        typer.echo("the full-check list is missing: run key-check once first")
     typer.echo(f"reports done  {done.reports_done}/{done.reports_total}")
     typer.echo(f"full check done  {done.full_check_done}/{done.full_check_total}")
     typer.echo(f"units  {stats.units}")

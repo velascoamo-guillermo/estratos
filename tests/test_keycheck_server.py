@@ -871,7 +871,7 @@ def test_key_stats_with_nothing_done_exits_0(env: Env) -> None:
     assert "not trusted" not in result.output  # no data yet is not a failed check
 
 
-def test_key_stats_without_a_full_check_list_exits_1(tmp_path: Path) -> None:
+def test_key_stats_without_a_full_check_list_still_exits_0(tmp_path: Path) -> None:
     _db, split, drafts = _build_inputs(tmp_path)
     result = runner.invoke(
         cli.app,
@@ -880,7 +880,169 @@ def test_key_stats_without_a_full_check_list_exits_1(tmp_path: Path) -> None:
             "--state", str(tmp_path / "s.json"), "--full-check", str(tmp_path / "none.json"),
         ],
     )  # fmt: skip
-    assert result.exit_code == 1 and "full-check" in result.output
+    assert result.exit_code == 0  # the ticket says it exits 0: no list yet means nothing counted
+    assert "reports done  0/3" in result.output and "no data yet" in result.output
+    assert "full-check list is missing" in result.output
+
+
+# ---------------------------------------------------------------- fix cycle 1
+
+
+def _post_raw(env: Env, path: str, lines: list[tuple[str, str]], body: bytes) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=5)
+    try:
+        conn.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
+        for name, value in [("Host", f"127.0.0.1:{env.port}"), *lines]:
+            conn.putheader(name, value)
+        conn.endheaders(body)
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+JSON_TYPE = ("Content-Type", "application/json")
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_a_null_or_empty_body_gets_a_json_error(env: Env, path: str) -> None:
+    for body in (b"null", b"", b"[]", b"7"):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, path, lines, body)
+        if path.endswith("done") and body in (b"[]", b"7", b"null"):
+            assert status in (400, 409), body  # the done route reads no body
+            continue
+        assert status in (400, 422), body
+        assert "error" in json.loads(raw)
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_no_length_or_chunked_gets_411(env: Env, path: str) -> None:
+    status, raw = _post_raw(env, path, [JSON_TYPE], b"")
+    assert status == 411 and "error" in json.loads(raw)
+    chunked = [JSON_TYPE, ("Transfer-Encoding", "chunked")]
+    status, raw = _post_raw(env, path, chunked, b"0\r\n\r\n")
+    assert status == 411 and "error" in json.loads(raw)
+    assert not _state_file(env).exists()
+
+
+def test_a_deeply_nested_body_is_a_client_error(
+    env: Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    deep = b"[" * 20000
+    for body in (
+        deep,
+        b'{"key":"municipality","action":"edit","edited":' + b"[" * 900 + b"]" * 900 + b"}",
+    ):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, "/api/reports/0/decisions", lines, body)
+        assert status in (400, 422), len(body)  # never a 500
+        assert "state file" not in json.loads(raw)["error"]
+    assert not _state_file(env).exists()
+    assert "Traceback" not in capfd.readouterr().err
+    assert env.client.get("/api/reports").status_code == 200
+
+
+def test_done_cannot_interleave_with_a_decision(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The done request saves, then writes the key; a decision must not slip in between."""
+    from estratos import keycheck_server
+
+    _resolve_all(env, 0)
+    _pin_and_catalogue(env, "9/1")
+    real = keycheck_server.write_outputs
+    first = threading.Event()
+
+    def slow(*args: object, **kwargs: object) -> None:
+        if not first.is_set():
+            first.set()
+            time.sleep(0.3)  # the window between the saved state and the written key
+        real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(keycheck_server, "write_outputs", slow)
+    codes: dict[str, int] = {}
+
+    def done() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            codes["done"] = c.post("/api/reports/0/done", json={}).status_code
+
+    def decide() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            r = c.post("/api/reports/0/decisions", json={"key": "municipality", "action": "b"})
+            codes["decide"] = r.status_code
+
+    t1 = threading.Thread(target=done)
+    t1.start()
+    assert first.wait(5) or True
+    time.sleep(0.05)
+    t2 = threading.Thread(target=decide)
+    t2.start()
+    t1.join()
+    t2.join()
+    assert codes == {"done": 200, "decide": 200}
+    assert load_state(_state_file(env)).reports["9/1"].done is False  # reopened by the decision
+    assert json.loads((env.tmp / "key.json").read_text()) == {}  # and the key agrees
+
+
+def test_save_key_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from estratos import keymerge
+
+    path = tmp_path / "key.json"
+    path.write_text("old")
+
+    def boom(*_a: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError, match="disk"):
+        keymerge.save_key(path, {"9/1": {"x": 1}})
+    assert path.read_text() == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["key.json"]  # no half-written temp left
+
+
+def test_startup_rewrites_key_and_log_from_the_state(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin_and_catalogue(env, "9/1")
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    good_key = (env.tmp / "key.json").read_text()
+    (env.tmp / "key.json").write_text("{}")  # a crash between the state and the outputs
+    (env.tmp / "decisions.json").unlink()
+    server = make_server(
+        db=env.tmp / "t.db",
+        drafts=env.tmp / "drafts",
+        split=env.tmp / "split.json",
+        state=_state_file(env),
+        full_check=env.tmp / "kept" / "full-check.json",
+        key_out=env.tmp / "key.json",
+        log_out=env.tmp / "decisions.json",
+        port=0,
+    )
+    server.server_close()
+    assert (env.tmp / "key.json").read_text() == good_key
+    assert (env.tmp / "decisions.json").exists()
+
+
+def test_startup_without_a_state_file_writes_nothing(tmp_path: Path) -> None:
+    db, split, drafts = _build_inputs(tmp_path)
+    server = make_server(
+        db=db, drafts=drafts, split=split, state=tmp_path / "s" / "state.json",
+        full_check=tmp_path / "f.json", key_out=tmp_path / "key.json",
+        log_out=tmp_path / "d.json", port=0,
+    )  # fmt: skip
+    server.server_close()
+    assert not (tmp_path / "key.json").exists() and not (tmp_path / "d.json").exists()
+
+
+def test_only_the_validated_form_of_an_edit_is_stored(env: Env) -> None:
+    edited = {"value": SECRET_EDIT, "page": 4, "quote": "  texto  ", "junk": "extra", "n": [1]}
+    detail = _decide(env, 0, "municipality", "edit", edited).json()
+    stored = detail["decisions"]["municipality"]["edited"]
+    assert stored == {"value": SECRET_EDIT, "page": 4, "quote": "texto"}
+    saved = json.loads(_state_file(env).read_text())
+    assert saved["reports"]["9/1"]["decisions"]["municipality"]["edited"] == stored
+    assert "junk" not in _state_file(env).read_text()
+    precision = _decide(env, 0, "location.precision", "edit", "address").json()
+    assert precision["decisions"]["location.precision"]["edited"] == "address"
 
 
 # ---------------------------------------------------------------- the page (static checks)
@@ -907,6 +1069,14 @@ def test_page_has_every_shortcut_and_a_button_per_action() -> None:
     html = _asset("index.html")
     assert "not trusted" in js and 'id="stats"' in html and 'id="done-button"' in html
     assert 'id="help"' in html
+
+
+def test_only_the_edit_form_swallows_keys_and_focus_returns_to_the_page() -> None:
+    js = _asset("app.js")
+    assert 'closest("input, select, textarea")' not in js  # a checkbox must not swallow keys
+    assert "form.edit input" in js and "form.edit textarea" in js
+    assert "window.focus()" in js
+    assert js.count("focusPage()") >= 5  # jump, load, form closed, help closed, checkbox
 
 
 def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
