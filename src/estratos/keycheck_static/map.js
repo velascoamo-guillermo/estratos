@@ -28,6 +28,7 @@ const place = {
   active: -1, // the result the arrow keys reached
   seq: 0, // answers of older searches are ignored
   timer: null,
+  warned: false, // the "draft not saved" note was shown once for the report being left
 };
 
 const placeEl = (id) => document.getElementById(id);
@@ -79,6 +80,7 @@ function showPin() {
 
 function setDraft(lat, lon) {
   place.draft = { lat: round(lat), lon: round(lon) };
+  place.warned = false;
   showPin();
 }
 
@@ -87,15 +89,35 @@ function pinAtCentre() {
   setDraft(centre.lat, centre.lng);
 }
 
-function savePin() {
-  const pin = place.draft;
-  if (!pin) return Promise.resolve();
-  return enqueue(async () => {
+// A save is a job on the page's queue that carries the report and the position it was asked
+// for: it never reads `view.index` or `place.draft` when it runs, so a key that came earlier
+// or later cannot move it to another report.
+function pinJob(index, pin) {
+  return async () => {
     setMessage("");
-    const detail = await postJson("/api/reports/" + view.index + "/pin", pin);
-    place.draft = null;
-    await applyDetail(detail);
-  });
+    const detail = await postJson("/api/reports/" + index + "/pin", pin);
+    const d = place.draft;
+    if (place.shown === index && d && d.lat === pin.lat && d.lon === pin.lon) place.draft = null;
+    await showAnswer(detail);
+  };
+}
+
+// The answer is drawn only if its report is still the one on the page.
+async function showAnswer(detail) {
+  if (detail.index === view.index) await applyDetail(detail);
+}
+
+// From a button: asked now, queued behind what is already on its way.
+function savePin() {
+  if (!place.draft) return Promise.resolve();
+  return enqueue(pinJob(view.index, { ...place.draft }));
+}
+
+// Unsaved page state: a placed position that is not the saved pin.
+function unsavedDraft() {
+  const d = place.draft;
+  const s = place.saved;
+  return !!d && !(s && s.lat === d.lat && s.lon === d.lon);
 }
 
 async function goTo() {
@@ -104,7 +126,10 @@ async function goTo() {
   try {
     const found = await postJson("/api/parse-position", { text: placeEl("goto").value });
     place.map.setView([found.lat, found.lon], PIN_ZOOM);
-    note.textContent = found.datum ? "Converted from UTM (" + found.datum + ")" : "";
+    note.textContent = found.datum
+      ? "Converted from UTM zone " + found.zone + (found.zone_assumed ? " (no zone typed: assumed)" : " (typed)") +
+        ", " + found.datum + ". ED50 coordinates from older reports are not shifted (about 100-200 m off): place the pin by eye."
+      : "";
   } catch (error) {
     note.textContent = error.message;
   }
@@ -190,27 +215,35 @@ async function runSearch() {
   }
 }
 
+// The old list is gone the moment the text changes, so Enter cannot pick from an older query;
+// an answer still on its way belongs to older text and is ignored (`seq`).
 function searchSoon() {
+  place.seq += 1;
+  place.results = [];
+  place.active = -1;
+  paintResults();
+  placeEl("cat-note").textContent = "Searching…";
   clearTimeout(place.timer);
   place.timer = setTimeout(runSearch, SEARCH_DELAY_MS);
 }
 
-function saveCatalogue(iaphId) {
-  return enqueue(async () => {
+function catalogueJob(index, iaphId) {
+  return async () => {
     setMessage("");
-    const detail = await postJson("/api/reports/" + view.index + "/catalogue", { iaph_id: iaphId });
-    await applyDetail(detail);
-  });
+    const detail = await postJson("/api/reports/" + index + "/catalogue", { iaph_id: iaphId });
+    await showAnswer(detail);
+  };
 }
 
+// From the box or a button: the report is the one on the page now.
 function chooseItem(item) {
   leavePlacePanel();
-  return saveCatalogue(item.id);
+  return enqueue(catalogueJob(view.index, item.id));
 }
 
 function chooseNone() {
   leavePlacePanel();
-  return saveCatalogue(null);
+  return enqueue(catalogueJob(view.index, null));
 }
 
 function moveActive(step) {
@@ -262,6 +295,7 @@ function paintHints(hints) {
 function openPlace(detail) {
   place.shown = detail.index;
   place.draft = null;
+  place.warned = false;
   place.saved = detail.pin;
   place.results = [];
   place.active = -1;
@@ -293,6 +327,21 @@ const placePanel = {
     return !!active && ["goto", "cat-q", "cat-town"].includes(active.id);
   },
   leave: leavePlacePanel,
+  unsaved: unsavedDraft,
+  // Leaving the report with a draft that is not saved: said once, a second try leaves.
+  blocksLeaving() {
+    if (!unsavedDraft() || place.warned) return false;
+    place.warned = true;
+    return true;
+  },
+  // Esc: forget the placed position.
+  discard() {
+    if (!place.draft) return false;
+    place.draft = null;
+    place.warned = false;
+    showPin();
+    return true;
+  },
   // The page-level keys of the panel; true when the key was one of them.
   key(key) {
     if (!place.map) return false;
@@ -300,12 +349,12 @@ const placePanel = {
       case "p":
         pinAtCentre();
         return true;
+      // Inside the key's own turn on the queue: the job runs now, for this report and this draft.
       case "s":
-        savePin();
-        return true;
+        return place.draft ? pinJob(view.index, { ...place.draft })() : Promise.resolve(true);
       case "0":
-        chooseNone();
-        return true;
+        leavePlacePanel();
+        return catalogueJob(view.index, null)();
       case "/":
         placeEl("cat-q").focus();
         placeEl("cat-q").select();

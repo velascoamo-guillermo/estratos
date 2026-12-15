@@ -545,7 +545,13 @@ function decide(key, action) {
   return send(key, action);
 }
 
+const DRAFT_NOTE = "Draft pin not saved: press s, or Esc to discard.";
+
 async function markDone() {
+  if (placePanel.unsaved()) {
+    setMessage(DRAFT_NOTE); // done would use the old saved pin: say so instead
+    return;
+  }
   setMessage("");
   try {
     const detail = await postJson("/api/reports/" + view.index + "/done", {});
@@ -636,7 +642,7 @@ function renderList() {
   nav.replaceChildren();
   for (const r of view.reports) {
     const classes = [r.index === view.index ? "current" : "", r.done ? "done" : ""].join(" ").trim();
-    const button = el("button", { type: "button", class: classes, onclick: () => openReport(r.index) });
+    const button = el("button", { type: "button", class: classes, onclick: () => goToReport(r.index) });
     button.append(document.createTextNode((r.done ? "✓ " : "") + r.handle));
     button.append(el("span", { class: "tag", text: r.split }));
     if (r.full_check) button.append(el("span", { class: "tag full", text: "full" }));
@@ -675,10 +681,19 @@ async function openReport(index) {
   else $("pdf").removeAttribute("src");
 }
 
+// An unsaved draft pin is not dropped silently: the first try says so, a second one leaves.
+function goToReport(index) {
+  if (placePanel.blocksLeaving()) {
+    setMessage(DRAFT_NOTE);
+    return Promise.resolve();
+  }
+  return openReport(index);
+}
+
 function moveReport(step) {
   const next = view.index + step;
   if (next < 0 || next >= view.reports.length) return Promise.resolve();
-  return openReport(next);
+  return goToReport(next);
 }
 
 // ------------------------------------------------------------ keys
@@ -760,6 +775,7 @@ document.addEventListener("keydown", (event) => {
     else if (view.editing) closeEdit();
     else if (view.adding) closeAdd();
     else if (placePanel.typing()) placePanel.leave();
+    else if (placePanel.discard()) setMessage("");
     return;
   }
   if (formOpen()) return; // only Esc (above) and the form's own Ctrl+Enter act
