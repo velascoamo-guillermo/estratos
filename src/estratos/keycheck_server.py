@@ -150,6 +150,33 @@ class KeyCheckServer(ThreadingHTTPServer):
         return f"http://{HOST}:{self.port}/"
 
 
+def _reconcile_outputs(
+    reports: list[KeyReport], state_path: Path, key_out: Path, log_out: Path
+) -> None:
+    """Rewrite the key and the log from the state, but never shrink them.
+
+    A key that holds a report the state does not have as done is the only copy of finished
+    work (the state may have been lost): refuse to start and name the handles.
+    """
+    try:
+        state = load_state(state_path)
+        done = {r.handle for r in reports if state.reports.get(r.handle, ReportState()).done}
+        kept: set[str] = set()
+        if key_out.exists():
+            kept = set(cast(dict[str, object], json.loads(key_out.read_text())))
+        stale = sorted(kept - done)
+        if stale:
+            raise ServerSetupError(
+                "the key holds reports the state does not have as done: "
+                + ", ".join(stale)
+                + ". Restore the state or move the key aside, then start again"
+            )
+        if done:
+            write_outputs(reports, state, key_out, log_out)
+    except (AssembleError, OSError, ValueError, TypeError) as exc:
+        raise ServerSetupError("the key and the log could not be rewritten from the state") from exc
+
+
 def make_server(
     *,
     db: Path,
@@ -179,12 +206,7 @@ def make_server(
     reports = load_key_reports(split, drafts, stored)
     source = _Source(reports, dev, _local_pdfs(db, province), state, key_out, log_out)
     if state.exists():  # a crash between saving the state and writing the outputs
-        try:
-            write_outputs(reports, load_state(state), key_out, log_out)
-        except (AssembleError, OSError) as exc:
-            raise ServerSetupError(
-                "the key and the log could not be rewritten from the state"
-            ) from exc
+        _reconcile_outputs(reports, state, key_out, log_out)
     return KeyCheckServer(port, source)
 
 

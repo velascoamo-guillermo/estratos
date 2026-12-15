@@ -98,6 +98,7 @@ function showPage(page) {
 // Keys are read on the page itself: take the focus back from a checkbox, a button, a closed
 // form or a viewer.
 function focusPage() {
+  if (view.editing || !$("help").hidden) return; // never pull the focus out of an open form
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   window.focus();
 }
@@ -564,6 +565,7 @@ function toggleHelp(show) {
 }
 
 function handleKey(key) {
+  if (view.editing) return; // a form is open: no shortcut may act on the unit being edited
   const unit = view.cursor && diffOf(view.cursor) ? diffOf(view.cursor) : null;
   switch (key) {
     case "j":
@@ -601,6 +603,7 @@ document.addEventListener("keydown", (event) => {
     else if (view.editing) closeEdit();
     return;
   }
+  if (view.editing) return; // only Esc (above) and the form's own Ctrl+Enter act
   const typing = event.target.closest && event.target.closest(TEXT_ENTRY);
   if (event.ctrlKey && event.key === "Enter") {
     if (typing || !view.detail) return; // inside a form Ctrl+Enter saves the edit instead

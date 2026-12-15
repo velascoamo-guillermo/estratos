@@ -973,7 +973,7 @@ def test_done_cannot_interleave_with_a_decision(env: Env, monkeypatch: pytest.Mo
 
     t1 = threading.Thread(target=done)
     t1.start()
-    assert first.wait(5) or True
+    assert first.wait(5), "the done request never reached the key write"
     time.sleep(0.05)
     t2 = threading.Thread(target=decide)
     t2.start()
@@ -1020,6 +1020,43 @@ def test_startup_rewrites_key_and_log_from_the_state(env: Env) -> None:
     server.server_close()
     assert (env.tmp / "key.json").read_text() == good_key
     assert (env.tmp / "decisions.json").exists()
+
+
+def _start_on(env: Env) -> KeyCheckServer:
+    return make_server(
+        db=env.tmp / "t.db",
+        drafts=env.tmp / "drafts",
+        split=env.tmp / "split.json",
+        state=_state_file(env),
+        full_check=env.tmp / "kept" / "full-check.json",
+        key_out=env.tmp / "key.json",
+        log_out=env.tmp / "decisions.json",
+        port=0,
+    )
+
+
+def test_startup_never_shrinks_a_key_the_state_cannot_explain(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")  # a state exists, but nothing is done
+    kept = '{"9/2": {"x": 1}}\n'
+    (env.tmp / "key.json").write_text(kept)
+    with pytest.raises(ServerSetupError, match="9/2") as info:
+        _start_on(env).server_close()
+    assert "9/1" not in str(info.value) and "x" not in str(info.value).split("9/2")[1]
+    assert (env.tmp / "key.json").read_text() == kept  # untouched
+    result = runner.invoke(
+        cli.app,
+        [*_args(env.tmp, env.tmp / "t.db", env.tmp / "split.json", env.tmp / "drafts")],
+    )
+    assert result.exit_code == 1 and "9/2" in result.output
+
+
+def test_startup_with_nothing_done_proceeds(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")
+    _start_on(env).server_close()  # no key.json at all
+    assert not (env.tmp / "key.json").exists()
+    (env.tmp / "key.json").write_text("{}\n")  # or an empty one
+    _start_on(env).server_close()
+    assert (env.tmp / "key.json").read_text() == "{}\n"
 
 
 def test_startup_without_a_state_file_writes_nothing(tmp_path: Path) -> None:
@@ -1077,6 +1114,12 @@ def test_only_the_edit_form_swallows_keys_and_focus_returns_to_the_page() -> Non
     assert "form.edit input" in js and "form.edit textarea" in js
     assert "window.focus()" in js
     assert js.count("focusPage()") >= 5  # jump, load, form closed, help closed, checkbox
+
+
+def test_no_decision_key_runs_while_the_edit_form_is_open() -> None:
+    js = _asset("app.js")
+    assert "if (view.editing) return;" in js  # in the key handler, before any shortcut
+    assert 'if (view.editing || !$("help").hidden) return;' in js  # focusPage leaves the form
 
 
 def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:

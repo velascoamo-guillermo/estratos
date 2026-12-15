@@ -389,6 +389,18 @@ NEW_KILN = NewUnit(
 )
 
 
+def test_add_unit_stores_the_validated_form_only(tmp_path: Path) -> None:
+    report = _reports(tmp_path, full=["9/1"])[0]
+    state = CheckState()
+    raw = ij(type="kiln", period="roman", description="Horno")
+    assert isinstance(raw, dict)
+    unit = NewUnit(key=NEW_KILN.key, value={**raw, "junk": "extra", "quote": "  texto  "})
+    add_unit(state, report, unit)
+    stored = state.reports[report.handle].decisions[NEW_KILN.key].edited
+    assert isinstance(stored, dict)
+    assert "junk" not in stored and stored["quote"] == "texto"
+
+
 def test_add_unit_only_in_full_check_mode(tmp_path: Path) -> None:
     outside = _reports(tmp_path)[0]
     state = CheckState()
