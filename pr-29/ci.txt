@@ -1,0 +1,18 @@
+$ uv sync --frozen
+Checked 31 packages in 0.66ms
+exit=0
+$ uv run pytest -W error::ResourceWarning
+tests/test_store.py ..................                                   [ 95%]
+tests/test_text.py ..................                                    [100%]
+
+============================= 388 passed in 6.14s ==============================
+exit=0
+$ uv run pyright
+0 errors, 0 warnings, 0 informations
+exit=0
+$ uv run ruff check
+All checks passed!
+exit=0
+$ uv run ruff format --check
+40 files already formatted
+exit=0

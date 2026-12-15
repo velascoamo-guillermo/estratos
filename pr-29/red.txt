@@ -1,0 +1,40 @@
+        for key in ('"j"', '"k"', '"1"', '"a"', '"2"', '"b"', '"e"', '"x"', '"u"', '"]"', '"["', '"?"'):
+>           assert key in js, key
+E           AssertionError: "j"
+E           assert '"j"' in '"use strict";\n\n// Read-only view. Everything from the server is inserted with textContent, never as HTML.\nconst $ ...(first.index);\n}\n\nstart().catch((error) => {\n  $("title").textContent = "Could not load: " + error.message;\n});\n'
+
+tests/test_keycheck_server.py:897: AssertionError
+_____ test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one _____
+
+    def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
+        js = _asset("app.js")
+>       assert "createElement(\"iframe\")" in js.replace("'", '"') or 'el("iframe"' in js
+E       assert ('createElement("iframe")' in '"use strict";\n\n// Read-only view. Everything from the server is inserted with textContent, never as HTML.\nconst $ ...(first.index);\n}\n\nstart().catch((error) => {\n  $("title").textContent = "Could not load: " + error.message;\n});\n' or 'el("iframe"' in '"use strict";\n\n// Read-only view. Everything from the server is inserted with textContent, never as HTML.\nconst $ ...(first.index);\n}\n\nstart().catch((error) => {\n  $("title").textContent = "Could not load: " + error.message;\n});\n')
+E        +  where '"use strict";\n\n// Read-only view. Everything from the server is inserted with textContent, never as HTML.\nconst $ ...(first.index);\n}\n\nstart().catch((error) => {\n  $("title").textContent = "Could not load: " + error.message;\n});\n' = <built-in method replace of str object at 0x792cca0000>("'", '"')
+E        +    where <built-in method replace of str object at 0x792cca0000> = '"use strict";\n\n// Read-only view. Everything from the server is inserted with textContent, never as HTML.\nconst $ ...(first.index);\n}\n\nstart().catch((error) => {\n  $("title").textContent = "Could not load: " + error.message;\n});\n'.replace
+
+tests/test_keycheck_server.py:907: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_keycheck_server.py::test_decision_round_trip_is_saved_at_once
+FAILED tests/test_keycheck_server.py::test_a_later_decision_replaces_and_clear_undoes
+FAILED tests/test_keycheck_server.py::test_invalid_edit_is_422_and_the_file_is_unchanged
+FAILED tests/test_keycheck_server.py::test_bad_requests_are_4xx_and_leave_the_state_alone
+FAILED tests/test_keycheck_server.py::test_blank_quote_is_stored_as_the_fixed_marker
+FAILED tests/test_keycheck_server.py::test_done_is_refused_while_anything_is_pending
+FAILED tests/test_keycheck_server.py::test_done_that_does_not_assemble_is_422
+FAILED tests/test_keycheck_server.py::test_done_writes_the_key_and_the_log_without_quotes_or_values
+FAILED tests/test_keycheck_server.py::test_changing_a_done_report_keeps_the_key_current
+FAILED tests/test_keycheck_server.py::test_stats_after_one_shared_error - jso...
+FAILED tests/test_keycheck_server.py::test_units_left_counts_units_only - Key...
+FAILED tests/test_keycheck_server.py::test_write_routes_accept_own_origin_and_no_origin
+FAILED tests/test_keycheck_server.py::test_unknown_post_routes_stay_405 - Ass...
+FAILED tests/test_keycheck_server.py::test_oversized_body_is_refused - assert...
+FAILED tests/test_keycheck_server.py::test_concurrent_writes_are_not_lost - A...
+FAILED tests/test_keycheck_server.py::test_a_write_failure_is_generic_and_quiet
+FAILED tests/test_keycheck_server.py::test_validation_errors_do_not_echo_the_values
+FAILED tests/test_keycheck_server.py::test_key_stats_prints_counts_only - Ass...
+FAILED tests/test_keycheck_server.py::test_key_stats_with_nothing_done_exits_0
+FAILED tests/test_keycheck_server.py::test_key_stats_without_a_full_check_list_exits_1
+FAILED tests/test_keycheck_server.py::test_page_has_every_shortcut_and_a_button_per_action
+FAILED tests/test_keycheck_server.py::test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one
+22 failed, 48 passed in 4.80s

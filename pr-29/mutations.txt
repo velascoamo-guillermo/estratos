@@ -1,0 +1,21 @@
+== no Origin check
+FAILED tests/test_keycheck_server.py::test_post_with_foreign_origin_is_refused
+FAILED tests/test_keycheck_server.py::test_write_routes_refuse_a_foreign_origin[/api/reports/0/decisions]
+FAILED tests/test_keycheck_server.py::test_write_routes_refuse_a_foreign_origin[/api/reports/0/done]
+3 failed, 67 passed in 4.77s
+== no content-type check
+FAILED tests/test_keycheck_server.py::test_post_needs_json_content_type - Ass...
+FAILED tests/test_keycheck_server.py::test_write_routes_need_json[/api/reports/0/decisions]
+FAILED tests/test_keycheck_server.py::test_write_routes_need_json[/api/reports/0/done]
+3 failed, 67 passed in 4.83s
+== no host check on POST
+FAILED tests/test_keycheck_server.py::test_post_needs_an_own_host - Assertion...
+FAILED tests/test_keycheck_server.py::test_write_routes_refuse_a_foreign_host[/api/reports/0/decisions]
+FAILED tests/test_keycheck_server.py::test_write_routes_refuse_a_foreign_host[/api/reports/0/done]
+3 failed, 67 passed in 4.64s
+== no lock
+FAILED tests/test_keycheck_server.py::test_concurrent_writes_are_not_lost - A...
+1 failed, 69 passed in 4.75s
+== quotes in the key
+FAILED tests/test_keycheck_server.py::test_done_writes_the_key_and_the_log_without_quotes_or_values
+1 failed, 69 passed in 4.90s
