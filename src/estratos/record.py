@@ -343,14 +343,14 @@ class ExcavationRecord(BaseModel):
 
     def to_public(self) -> dict[str, JsonValue]:
         """The record as published: JSON-ready, with every quote removed."""
-        return cast(dict[str, JsonValue], _without_quotes(self.model_dump(mode="json")))
+        return cast(dict[str, JsonValue], without_quotes(self.model_dump(mode="json")))
 
 
-def _without_quotes(node: JsonValue) -> JsonValue:
+def without_quotes(node: JsonValue) -> JsonValue:
     if isinstance(node, dict):
-        return {key: _without_quotes(value) for key, value in node.items() if key != "quote"}
+        return {key: without_quotes(value) for key, value in node.items() if key != "quote"}
     if isinstance(node, list):
-        return [_without_quotes(value) for value in node]
+        return [without_quotes(value) for value in node]
     return node
 
 

@@ -230,6 +230,19 @@ def _same_report(
         raise error(f"drafts are of different reports: {a.identity.handle} and {b.identity.handle}")
 
 
+def _dump(payload: object) -> JsonValue:
+    if isinstance(payload, BaseModel):
+        return cast(JsonValue, payload.model_dump(mode="json"))
+    if isinstance(payload, list):
+        return [_dump(p) for p in cast(list[object], payload)]
+    return cast(JsonValue, getattr(payload, "value", payload))
+
+
+def unit_payloads(record: ExcavationRecord) -> dict[str, JsonValue]:
+    """Each unit the record has, by comparison key, as JSON-ready data (quotes included)."""
+    return {k: _dump(u.payload) for k, u in _units(record).items() if u.present}
+
+
 def compare(a: ExcavationRecord, b: ExcavationRecord) -> Comparison:
     """Field-by-field comparison of two drafts of one report."""
     _same_report(a, b)
@@ -285,6 +298,24 @@ def _unit_key(key: str, value: object) -> str | None:
     return None
 
 
+def validate_edit(key: str, value: JsonValue) -> object:
+    """Validate an edited value for a unit; returns the model. Raises `AssembleError`."""
+    try:
+        adapter = _adapter(key)
+    except KeyError as exc:
+        raise AssembleError(f"unknown unit: {key}") from exc
+    try:
+        checked = adapter.validate_python(value)
+    except ValidationError as exc:
+        raise AssembleError(
+            f"edited value for {key} is invalid: {_validation_message(exc)}"
+        ) from exc
+    actual = _unit_key(key, checked)
+    if actual is not None and actual != key:
+        raise AssembleError(f"edited item for {key} no longer matches its unit ({actual})")
+    return checked
+
+
 def _validation_message(exc: ValidationError) -> str:
     return "; ".join(
         f"{'.'.join(str(p) for p in e['loc']) or 'record'}: {e['msg']}" for e in exc.errors()
@@ -301,16 +332,7 @@ def _chosen(
         return y.payload if y else None
     if decision.choice == "drop":
         return None
-    try:
-        value = _adapter(key).validate_python(decision.edited)
-    except ValidationError as exc:
-        raise AssembleError(
-            f"edited value for {key} is invalid: {_validation_message(exc)}"
-        ) from exc
-    actual = _unit_key(key, value)
-    if actual is not None and actual != key:
-        raise AssembleError(f"edited item for {key} no longer matches its unit ({actual})")
-    return value
+    return validate_edit(key, decision.edited)
 
 
 def _items[T](chosen: Mapping[str, object], prefix: str, kind: type[T]) -> list[T]:

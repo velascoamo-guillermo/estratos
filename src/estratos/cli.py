@@ -3,26 +3,24 @@ import time
 from collections import Counter
 from datetime import date
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated
 
 import httpx
 import typer
-from pydantic import ValidationError
 
 from estratos.fetch import download_pdf
 from estratos.iaph import IaphCatalogue, IaphItem, IaphSyncError, sync_iaph
+from estratos.keycheck import DraftFileError, SplitError, load_draft_pair, load_split
 from estratos.keymerge import (
     GROUPS,
     LIST_GROUPS,
     Comparison,
     DifferentReportsError,
     compare,
-    load_draft,
 )
 from estratos.keysplit import pick_key_split
 from estratos.models import Report, TextQuality
 from estratos.oai import HarvestError, SkipCounts, iter_reports
-from estratos.record import ExcavationRecord
 from estratos.sample import pick_sample
 from estratos.store import Store
 from estratos.text import UnreadablePdf, assess, extract_pages
@@ -250,10 +248,6 @@ def key_split(
     typer.echo(f"dev={len(split.dev)} heldout={len(split.heldout)} -> {out}")
 
 
-def _draft_path(root: Path, side: str, handle: str) -> Path:
-    return root / side / (handle.replace("/", "_") + ".json")
-
-
 @app.command("key-compare")
 def key_compare(
     drafts: Annotated[Path, typer.Option(help="Folder with the a/ and b/ drafts.")] = Path(
@@ -264,38 +258,20 @@ def key_compare(
     ),
 ) -> None:
     """Compare the two drafts of every key report. Prints counts only, never values."""
-    handles: list[str] = []
     try:
-        split_data = json.loads(split.read_text())
-        for name in ("dev", "heldout"):
-            listed = cast(object, split_data[name])
-            if not isinstance(listed, list):
-                raise TypeError(f"{name} is not a list of handles")
-            for item in cast(list[object], listed):
-                if not isinstance(item, str):
-                    raise TypeError(f"{name} is not a list of handles")
-                handles.append(item)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        typer.echo(f"split file {split} is missing or lacks dev/heldout lists", err=True)
+        handles = load_split(split)
+    except SplitError as exc:
+        typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
     comparisons: list[Comparison] = []
     for handle in handles:
-        records: list[ExcavationRecord] = []
-        for side in ("a", "b"):
-            path = _draft_path(drafts, side, handle)
-            if not path.exists():
-                typer.echo(f"{handle}: draft {side} form is missing", err=True)
-                raise typer.Exit(1)
-            try:
-                records.append(load_draft(path))
-            except ValidationError as exc:
-                places = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
-                typer.echo(
-                    f"{handle}: draft {side} form is invalid at: {', '.join(places)}", err=True
-                )
-                raise typer.Exit(1) from exc
         try:
-            comparison = compare(records[0], records[1])
+            a, b = load_draft_pair(drafts, handle)
+        except DraftFileError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(1) from exc
+        try:
+            comparison = compare(a, b)
         except DifferentReportsError as exc:
             typer.echo(f"{handle}: {exc}", err=True)
             raise typer.Exit(1) from exc
