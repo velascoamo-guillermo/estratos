@@ -34,6 +34,7 @@ from estratos.keymerge import (
     public_key,
     save_key,
     shared_error_rate,
+    unit_payloads,
     validate_edit,
 )
 from estratos.record import ExcavationRecord
@@ -90,6 +91,7 @@ class KeyReport:
     a: ExcavationRecord
     b: ExcavationRecord
     comparison: Comparison
+    full_check: bool = False  # in the stored full-check list: every unit is confirmed
 
 
 def draft_path(root: Path, side: str, handle: str) -> Path:
@@ -139,8 +141,13 @@ def load_draft_pair(drafts: Path, handle: str) -> tuple[ExcavationRecord, Excava
     return records[0], records[1]
 
 
-def load_key_reports(split_path: Path, drafts_dir: Path) -> list[KeyReport]:
-    """Every key report in split order, compared with the split handle as canonical."""
+def load_key_reports(
+    split_path: Path, drafts_dir: Path, full_check: Collection[str] = ()
+) -> list[KeyReport]:
+    """Every key report in split order, compared with the split handle as canonical.
+
+    `full_check` is the stored full-check list; its handles are checked in full.
+    """
     reports: list[KeyReport] = []
     for handle in load_split(split_path):
         a, b = load_draft_pair(drafts_dir, handle)
@@ -148,7 +155,15 @@ def load_key_reports(split_path: Path, drafts_dir: Path) -> list[KeyReport]:
             comparison = compare(a, b)
         except DifferentReportsError as exc:
             raise DraftFileError(f"{handle}: {exc}") from exc
-        reports.append(KeyReport(handle, a, b, comparison.model_copy(update={"handle": handle})))
+        reports.append(
+            KeyReport(
+                handle,
+                a,
+                b,
+                comparison.model_copy(update={"handle": handle}),
+                handle in full_check,
+            )
+        )
     return reports
 
 
@@ -264,6 +279,10 @@ def set_catalogue(state: CheckState, handle: str, choice: CatalogueChoice) -> No
 # ---------------------------------------------------------------- decisions
 
 
+def _present(report: KeyReport, key: str) -> bool:
+    return key in unit_payloads(report.a) or key in unit_payloads(report.b)
+
+
 def record_decision(
     state: CheckState,
     report: KeyReport,
@@ -282,6 +301,8 @@ def record_decision(
         if edited is None:
             raise DecisionError(f"{report.handle}: an edit of {key} needs the edited value")
         validate_edit(key, edited)
+    if status == "agree" and action == "drop" and not _present(report, key):
+        draft_error = "none"  # nothing to remove: not a shared error
     decision = StoredDecision(
         key=key,
         choice=_CHOICE[action],
@@ -291,9 +312,9 @@ def record_decision(
     _entry(state, report.handle).decisions[key] = decision
 
 
-def add_unit(state: CheckState, report: KeyReport, unit: NewUnit, full_check: bool) -> None:
+def add_unit(state: CheckState, report: KeyReport, unit: NewUnit) -> None:
     """Record a structure, period or find that neither draft has (a shared miss)."""
-    if not full_check:
+    if not report.full_check:
         raise DecisionError(f"{report.handle}: units are added only in check-in-full mode")
     group = _ADDED_GROUPS.get(unit.key.split(":", 1)[0]) if ":" in unit.key else None
     if group is None:
@@ -307,11 +328,33 @@ def add_unit(state: CheckState, report: KeyReport, unit: NewUnit, full_check: bo
     _entry(state, report.handle).decisions[unit.key] = decision
 
 
-def pending(report: KeyReport, rs: ReportState, full_check: bool) -> list[str]:
+def clear_decision(state: CheckState, report: KeyReport, key: str) -> None:
+    """Undo the decision for one unit (an added unit is undone with `remove_unit`)."""
+    rs = state.reports.get(report.handle)
+    decision = None if rs is None else rs.decisions.get(key)
+    if rs is None or decision is None:
+        raise DecisionError(f"{report.handle}: no decision for {key}")
+    if decision.added:
+        raise DecisionError(f"{report.handle}: {key} was added; remove it with remove_unit")
+    del rs.decisions[key]
+    rs.done = False
+
+
+def remove_unit(state: CheckState, report: KeyReport, key: str) -> None:
+    """Take back a unit added by mistake."""
+    rs = state.reports.get(report.handle)
+    decision = None if rs is None else rs.decisions.get(key)
+    if rs is None or decision is None or not decision.added:
+        raise DecisionError(f"{report.handle}: {key} is not an added unit")
+    del rs.decisions[key]
+    rs.done = False
+
+
+def pending(report: KeyReport, rs: ReportState) -> list[str]:
     """What is left before the report can be finalised (unit keys, then pin, catalogue)."""
     diffs = [d for d in report.comparison.diffs if d.key not in rs.decisions]
     left = [d.key for d in diffs if d.status != "agree"]
-    if full_check:
+    if report.full_check:
         left += [d.key for d in diffs if d.status == "agree"]
     if rs.pin is None:
         left.append("pin")
@@ -352,10 +395,10 @@ def finalise(report: KeyReport, rs: ReportState) -> ExcavationRecord:
         raise AssembleError(f"{report.handle}: final record is invalid: {_message(exc)}") from exc
 
 
-def mark_done(state: CheckState, report: KeyReport, full_check: bool) -> None:
+def mark_done(state: CheckState, report: KeyReport) -> None:
     """Mark a report done once nothing is pending and the record assembles."""
     rs = state.reports.get(report.handle, ReportState())
-    left = pending(report, rs, full_check)
+    left = pending(report, rs)
     if left:
         raise DecisionError(f"{report.handle}: still pending: {', '.join(left)}")
     finalise(report, rs)
@@ -379,7 +422,6 @@ def _ordered(report: KeyReport, rs: ReportState) -> list[StoredDecision]:
 def write_outputs(
     reports: Sequence[KeyReport],
     state: CheckState,
-    full_check: Collection[str],
     key_path: Path,
     log_path: Path,
 ) -> None:
@@ -388,7 +430,7 @@ def write_outputs(
     save_key(key_path, {r.handle: public_key(finalise(r, state.reports[r.handle])) for r in done})
     log = {
         "generated": datetime.now(UTC).date().isoformat(),
-        "checked_in_full": [r.handle for r in done if r.handle in full_check],
+        "checked_in_full": [r.handle for r in done if r.full_check],
         "decisions": {
             r.handle: [
                 {
@@ -405,11 +447,9 @@ def write_outputs(
     _write_atomic(log_path, json.dumps(log, ensure_ascii=False, indent=2) + "\n")
 
 
-def shared_error_stats(
-    reports: Sequence[KeyReport], state: CheckState, full_check: Collection[str]
-) -> SharedErrorStats:
+def shared_error_stats(reports: Sequence[KeyReport], state: CheckState) -> SharedErrorStats:
     """Shared-error statistics over the done full-check reports, added units included."""
-    counted = [r for r in reports if r.handle in full_check and _is_done(state, r)]
+    counted = [r for r in reports if r.full_check and _is_done(state, r)]
     comparisons: list[Comparison] = []
     decisions: dict[str, Sequence[Decision]] = {}
     for r in counted:
