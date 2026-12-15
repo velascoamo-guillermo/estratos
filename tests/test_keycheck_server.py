@@ -904,5 +904,5 @@ def test_page_has_every_shortcut_and_a_button_per_action() -> None:
 
 def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
     js = _asset("app.js")
-    assert "createElement(\"iframe\")" in js.replace("'", '"') or 'el("iframe"' in js
+    assert 'el("iframe"' in js
     assert '$("pdf").src' not in js  # a live viewer that is not ready ignores a new src
