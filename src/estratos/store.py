@@ -48,9 +48,43 @@ CREATE TABLE IF NOT EXISTS pages (
     FOREIGN KEY (handle, file_index) REFERENCES text_files(handle, file_index)
         ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS iaph_items (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    code TEXT,
+    province TEXT,
+    municipality TEXT,
+    municipality_key TEXT,
+    type TEXT
+);
+CREATE INDEX IF NOT EXISTS iaph_items_municipality ON iaph_items(municipality_key);
+CREATE TABLE IF NOT EXISTS iaph_sync (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    items INTEGER NOT NULL
+);
 """
 
 _UNKNOWN = "?"
+_IAPH_COLUMNS = "id, name, name_key, code, province, municipality, municipality_key, type"
+
+
+def _like_escape(word: str) -> str:
+    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@dataclass(frozen=True)
+class IaphRow:
+    """One heritage catalogue row; the `*_key` forms are accent- and case-folded for search."""
+
+    id: str
+    name: str
+    name_key: str
+    code: str | None
+    province: str | None
+    municipality: str | None
+    municipality_key: str | None
+    type: str | None
 
 
 @dataclass(frozen=True)
@@ -234,6 +268,60 @@ class Store:
             (province,),
         ).fetchall()
         return {row[0]: row[1] for row in rows}
+
+    def replace_iaph(self, rows: list[IaphRow]) -> None:
+        """Swap the whole local copy in one transaction and mark the sync as complete."""
+        with self._db:
+            self._db.execute("DELETE FROM iaph_items")
+            self._db.executemany(
+                "INSERT INTO iaph_items (id, name, name_key, code, province, municipality,"
+                " municipality_key, type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        r.id,
+                        r.name,
+                        r.name_key,
+                        r.code,
+                        r.province,
+                        r.municipality,
+                        r.municipality_key,
+                        r.type,
+                    )
+                    for r in rows
+                ],
+            )
+            self._db.execute(
+                "INSERT INTO iaph_sync (id, items) VALUES (1, ?)"
+                " ON CONFLICT(id) DO UPDATE SET items = excluded.items",
+                (len(rows),),
+            )
+
+    def iaph_synced_items(self) -> int | None:
+        """Item count of the last complete sync, or None if none has finished."""
+        row = self._db.execute("SELECT items FROM iaph_sync WHERE id = 1").fetchone()
+        return None if row is None else row[0]
+
+    def iaph_get(self, item_id: str) -> IaphRow | None:
+        row = self._db.execute(
+            f"SELECT {_IAPH_COLUMNS} FROM iaph_items WHERE id = ?", (item_id,)
+        ).fetchone()
+        return None if row is None else IaphRow(*row)
+
+    def iaph_search(
+        self, name_words: list[str], municipality_key: str | None, limit: int
+    ) -> list[IaphRow]:
+        """Rows whose folded name contains every word, optionally in one municipality."""
+        clauses = ["name_key LIKE ? ESCAPE '\\'" for _ in name_words]
+        args: list[str | int] = [f"%{_like_escape(w)}%" for w in name_words]
+        if municipality_key is not None:
+            clauses.append("municipality_key = ?")
+            args.append(municipality_key)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._db.execute(
+            f"SELECT {_IAPH_COLUMNS} FROM iaph_items {where} ORDER BY name_key, id LIMIT ?",
+            (*args, limit),
+        ).fetchall()
+        return [IaphRow(*row) for row in rows]
 
     def reports(self, *, province: str | None = None) -> list[Report]:
         where, args = ("WHERE province = ?", (province,)) if province is not None else ("", ())

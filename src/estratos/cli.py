@@ -10,6 +10,7 @@ import typer
 from pydantic import ValidationError
 
 from estratos.fetch import download_pdf
+from estratos.iaph import IaphCatalogue, IaphItem, IaphSyncError, sync_iaph
 from estratos.keymerge import (
     GROUPS,
     LIST_GROUPS,
@@ -316,3 +317,70 @@ def key_compare(
         one = len(diffs) - both
         pct = f"{100 * both / len(diffs):.0f}%" if diffs else "n/a"
         typer.echo(f"{group}  {both}  {one}  {pct}")
+
+
+@app.command("iaph-sync")
+def iaph_sync(
+    force: Annotated[bool, typer.Option(help="Download again even if a copy exists.")] = False,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Copy the IAPH heritage catalogue (open data, no key) into the local database."""
+    store = Store(db)
+    try:
+        with _client() as client:
+            result = sync_iaph(client, store, force=force, sleep=_sleep)
+    except IaphSyncError as exc:
+        typer.echo(f"iaph sync failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        store.close()
+    if result.downloaded:
+        typer.echo(f"items={result.items} nameless_skipped={result.skipped_nameless}")
+    else:
+        typer.echo(f"already synced: items={result.items} (use --force to download again)")
+
+
+def _echo_iaph_item(item: IaphItem) -> None:
+    where = ", ".join(p for p in (item.municipality, item.province) if p)
+    typer.echo(f"{item.id}  {item.name}  [{where}]  {item.type or '-'}  {item.url}")
+
+
+@app.command("iaph-search")
+def iaph_search(
+    name: Annotated[str, typer.Argument(help="Words of the name; accents and case ignored.")],
+    municipality: Annotated[str | None, typer.Option(help="Only this municipality.")] = None,
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Search the local copy of the IAPH catalogue by name and municipality."""
+    if not db.exists():
+        typer.echo(f"error: database not found: {db}", err=True)
+        raise typer.Exit(1)
+    store = Store(db)
+    try:
+        items = IaphCatalogue(store).search(name, municipality)
+    finally:
+        store.close()
+    for item in items:
+        _echo_iaph_item(item)
+    if not items:
+        typer.echo("no matches")
+
+
+@app.command("iaph-get")
+def iaph_get(
+    item_id: Annotated[str, typer.Argument(help="IAPH item id.")],
+    db: DbOption = Path("data/estratos.db"),
+) -> None:
+    """Show one item of the local copy of the IAPH catalogue."""
+    if not db.exists():
+        typer.echo(f"error: database not found: {db}", err=True)
+        raise typer.Exit(1)
+    store = Store(db)
+    try:
+        item = IaphCatalogue(store).get(item_id)
+    finally:
+        store.close()
+    if item is None:
+        typer.echo(f"error: no item {item_id}", err=True)
+        raise typer.Exit(1)
+    _echo_iaph_item(item)
