@@ -6,7 +6,9 @@ value, periods by period, structures by (type, period), finds by (category, peri
 """
 
 import json
+import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -483,6 +485,18 @@ def load_draft(path: Path) -> ExcavationRecord:
     return ExcavationRecord.model_validate_json(path.read_text())
 
 
-def save_key(path: Path, keys: Mapping[str, dict[str, JsonValue]]) -> None:
+def write_atomic(path: Path, text: str) -> None:
+    """Write a file whole or not at all: a temp file in the same folder, then a rename."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(keys, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save_key(path: Path, keys: Mapping[str, dict[str, JsonValue]]) -> None:
+    write_atomic(path, json.dumps(keys, ensure_ascii=False, indent=2, sort_keys=True) + "\n")

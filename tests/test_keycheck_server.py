@@ -3,6 +3,7 @@
 import http.client
 import json
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib import resources
@@ -13,7 +14,18 @@ import pytest
 from typer.testing import CliRunner
 
 from estratos import cli
-from estratos.keycheck import FULL_CHECK_SEED, ReportState, choose_full_check, load_key_reports
+from estratos.keycheck import (
+    FULL_CHECK_SEED,
+    CatalogueChoice,
+    Pin,
+    ReportState,
+    choose_full_check,
+    load_key_reports,
+    load_state,
+    save_state,
+    set_catalogue,
+    set_pin,
+)
 from estratos.keycheck_server import (
     STATIC_FILES,
     KeyCheckServer,
@@ -167,7 +179,7 @@ def test_post_with_foreign_origin_is_refused(env: Env) -> None:
 def test_post_with_own_origin_passes_the_checks(env: Env) -> None:
     for origin in (f"http://127.0.0.1:{env.port}", f"http://localhost:{env.port}"):
         response = env.client.post("/api/reports", json={}, headers={"Origin": origin})
-        assert response.status_code == 405  # no write routes yet; the checks did not stop it
+        assert response.status_code == 405  # not a write route; the checks did not stop it
     assert env.client.post("/api/reports", json={}).status_code == 405  # no Origin at all
 
 
@@ -511,3 +523,606 @@ def test_an_empty_split_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 def test_the_page_opens_the_first_listed_file_not_position_zero() -> None:
     js = (resources.files("estratos") / "keycheck_static" / "app.js").read_text()
     assert "files[0].n" in js
+
+
+# ---------------------------------------------------------------- ticket 25: resolving
+
+SECRET_EDIT = "Valor Editado Secreto"
+STATE_FILE = "check/state.json"
+
+
+def _state_file(env: Env) -> Path:
+    return env.tmp / STATE_FILE
+
+
+def _decide(
+    env: Env, i: int, key: str, action: str, edited: object = None, **kw: object
+) -> httpx.Response:
+    body: dict[str, object] = {"key": key, "action": action}
+    if edited is not None:
+        body["edited"] = edited
+    return env.client.post(f"/api/reports/{i}/decisions", json=body, **kw)  # pyright: ignore[reportArgumentType]
+
+
+def _pin_and_catalogue(env: Env, handle: str) -> None:
+    """The map pin and the catalogue choice come from a later ticket: set them directly."""
+    path = _state_file(env)
+    state = load_state(path)
+    set_pin(state, handle, Pin(lat=37.5, lon=-4.7))
+    set_catalogue(state, handle, CatalogueChoice(iaph_id=None))
+    save_state(path, state)
+
+
+def _resolve_all(env: Env, i: int, edit_municipality: bool = False) -> None:
+    detail = env.client.get(f"/api/reports/{i}").json()
+    for diff in detail["diffs"]:
+        if diff["key"] in detail["decisions"]:
+            continue
+        key, status = diff["key"], diff["status"]
+        if key == "municipality" and edit_municipality:
+            edited = {"value": SECRET_EDIT, "page": 4, "quote": None}
+            assert _decide(env, i, key, "edit", edited).status_code == 200
+        elif status == "agree":
+            assert _decide(env, i, key, "confirm").status_code == 200
+        else:
+            assert _decide(env, i, key, "b" if status == "only_b" else "a").status_code == 200
+
+
+def test_decision_round_trip_is_saved_at_once(env: Env) -> None:
+    response = _decide(env, 0, "municipality", "b")
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["handle"] == "9/1" and detail["decisions"]["municipality"]["choice"] == "b"
+    assert detail["decisions"]["municipality"]["draft_error"] == "a"
+    assert "municipality" not in detail["pending"]
+    saved = json.loads(_state_file(env).read_text())
+    assert saved["reports"]["9/1"]["decisions"]["municipality"]["choice"] == "b"
+    assert env.client.get("/api/reports/0").json()["decisions"] == detail["decisions"]
+    assert env.client.get("/api/reports").json()[0]["pending"] == len(detail["pending"])
+
+
+def test_a_later_decision_replaces_and_clear_undoes(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")
+    _decide(env, 0, "municipality", "b")
+    assert _decide(env, 0, "municipality", "clear").json()["decisions"] == {}
+    saved = json.loads(_state_file(env).read_text())
+    assert saved["reports"]["9/1"]["decisions"] == {}
+    assert _decide(env, 0, "municipality", "clear").status_code == 422  # nothing to clear
+
+
+def test_invalid_edit_is_422_and_the_file_is_unchanged(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")
+    before = _state_file(env).read_bytes()
+    bad = _decide(env, 0, "municipality", "edit", {"value": 5, "page": 0, "quote": "x"})
+    assert bad.status_code == 422
+    assert "municipality" in bad.json()["error"]
+    assert _state_file(env).read_bytes() == before
+    missing = _decide(env, 0, "nope", "a")
+    assert missing.status_code == 422 and "nope" in missing.json()["error"]
+    assert _state_file(env).read_bytes() == before
+
+
+def test_bad_requests_are_4xx_and_leave_the_state_alone(env: Env) -> None:
+    bodies: list[object] = [[], {"key": 1, "action": "a"}, {"key": "municipality"}, {"action": "a"}]
+    for body in bodies:
+        assert env.client.post("/api/reports/0/decisions", json=body).status_code == 422
+    raw = env.client.post(
+        "/api/reports/0/decisions", content=b"{", headers={"Content-Type": "application/json"}
+    )
+    assert raw.status_code == 400
+    assert _decide(env, 9, "municipality", "a").status_code == 404
+    assert not _state_file(env).exists()
+
+
+def test_blank_quote_is_stored_as_the_fixed_marker(env: Env) -> None:
+    edited = {"value": SECRET_EDIT, "page": 4, "quote": "   "}
+    detail = _decide(env, 0, "municipality", "edit", edited).json()
+    stored = detail["decisions"]["municipality"]["edited"]
+    assert stored["quote"] == "checked by hand" and stored["value"] == SECRET_EDIT
+    kept = _decide(env, 0, "municipality", "edit", {**edited, "quote": "texto del informe"})
+    assert kept.json()["decisions"]["municipality"]["edited"]["quote"] == "texto del informe"
+
+
+def test_done_is_refused_while_anything_is_pending(env: Env) -> None:
+    before = env.client.get("/api/reports/0").json()["pending"]
+    response = env.client.post("/api/reports/0/done", json={})
+    assert response.status_code == 409
+    assert response.json()["pending"] == before and "pin" in before
+    assert not _state_file(env).exists()
+    assert not (env.tmp / "key.json").exists()
+    _resolve_all(env, 0)  # the pin and the catalogue are still missing
+    again = env.client.post("/api/reports/0/done", json={})
+    assert again.status_code == 409 and again.json()["pending"] == ["pin", "catalogue"]
+    assert env.client.get("/api/reports/0").json()["done"] is False
+
+
+def test_done_that_does_not_assemble_is_422(env: Env) -> None:
+    _resolve_all(env, 0)
+    _decide(env, 0, "outcome", "drop")  # an outcome is required by the record
+    _pin_and_catalogue(env, "9/1")
+    response = env.client.post("/api/reports/0/done", json={})
+    assert response.status_code == 422
+    assert "outcome" in response.json()["error"]
+    assert env.client.get("/api/reports/0").json()["done"] is False
+    assert not (env.tmp / "key.json").exists()
+
+
+def test_done_writes_the_key_and_the_log_without_quotes_or_values(env: Env) -> None:
+    _resolve_all(env, 0, edit_municipality=True)
+    _pin_and_catalogue(env, "9/1")
+    response = env.client.post("/api/reports/0/done", json={})
+    assert response.status_code == 200 and response.json()["done"] is True
+    assert load_state(_state_file(env)).reports["9/1"].done is True
+    key_text = (env.tmp / "key.json").read_text()
+    log_text = (env.tmp / "decisions.json").read_text()
+    key = json.loads(key_text)
+    assert list(key) == ["9/1"] and key["9/1"]["municipality"]["value"] == SECRET_EDIT
+    for text in (key_text, log_text):
+        assert '"quote"' not in text and "checked by hand" not in text
+    for secret in (SECRET_EDIT, SECRET_A_VALUE, SECRET_B_VALUE):
+        assert secret not in log_text
+    log = json.loads(log_text)
+    entry = next(d for d in log["decisions"]["9/1"] if d["key"] == "municipality")
+    assert entry == {
+        "key": "municipality",
+        "choice": "edited",
+        "draft_error": "both",
+        "edited": True,
+    }
+    assert env.client.get("/api/reports").json()[0]["done"] is True
+
+
+SECRET_A_VALUE = "Valor Secreto A"
+SECRET_B_VALUE = "Valor Secreto B"
+
+
+def test_changing_a_done_report_keeps_the_key_current(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin_and_catalogue(env, "9/1")
+    env.client.post("/api/reports/0/done", json={})
+    assert "9/1" in json.loads((env.tmp / "key.json").read_text())
+    reopened = _decide(env, 0, "municipality", "b").json()
+    assert reopened["done"] is False
+    assert json.loads((env.tmp / "key.json").read_text()) == {}
+
+
+def test_stats_after_one_shared_error(env: Env) -> None:
+    empty = env.client.get("/api/stats").json()
+    assert empty["agreed"] == 0 and empty["trusted"] is False and empty["shared_errors"] == 0
+    assert empty["progress"] == {
+        "reports_done": 0,
+        "reports_total": 3,
+        "full_check_done": 0,
+        "full_check_total": 3,
+    }
+    _resolve_all(env, 0)
+    detail = env.client.get("/api/reports/0").json()
+    agree = "fieldwork_years"  # the drafts agree on it and it is optional
+    assert any(d["key"] == agree and d["status"] == "agree" for d in detail["diffs"])
+    _decide(env, 0, agree, "drop")  # the drafts agreed and both were wrong
+    _pin_and_catalogue(env, "9/1")
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    stats = env.client.get("/api/stats").json()
+    assert stats["shared_errors"] == 1 and stats["agreed"] >= 1
+    assert stats["rate"] == stats["shared_errors"] / stats["agreed"]
+    assert stats["threshold"] == 0.05 and stats["trusted"] is False  # one in a handful
+    assert set(stats["by_group"]) == {"single", "techniques", "periods", "structures", "finds"}
+    assert stats["progress"]["reports_done"] == 1
+    assert stats["progress"]["full_check_done"] == 1
+
+
+def test_units_left_counts_units_only(env: Env) -> None:
+    detail = env.client.get("/api/reports/0").json()
+    assert detail["units_left"] == len(
+        [k for k in detail["pending"] if k not in ("pin", "catalogue")]
+    )
+    after = _decide(env, 0, "municipality", "a").json()
+    assert after["units_left"] == detail["units_left"] - 1
+
+
+# ---------------------------------------------------------------- the write guards
+
+WRITE_ROUTES = ["/api/reports/0/decisions", "/api/reports/0/done"]
+
+
+def _write_body(path: str) -> dict[str, object]:
+    return {"key": "municipality", "action": "a"} if path.endswith("decisions") else {}
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_write_routes_refuse_a_foreign_host(env: Env, path: str) -> None:
+    for host in ("evil.example", f"evil.example:{env.port}", "127.0.0.1"):
+        response = env.client.post(path, json=_write_body(path), headers={"Host": host})
+        assert response.status_code == 403, host
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_write_routes_need_json(env: Env, path: str) -> None:
+    body = json.dumps(_write_body(path)).encode()
+    for content_type in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
+        response = env.client.post(path, content=body, headers={"Content-Type": content_type})
+        assert response.status_code == 415, content_type
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_write_routes_refuse_a_foreign_origin(env: Env, path: str) -> None:
+    for origin in ("http://evil.example", f"http://evil.example:{env.port}", "null"):
+        response = env.client.post(path, json=_write_body(path), headers={"Origin": origin})
+        assert response.status_code == 403, origin
+    assert not _state_file(env).exists()
+
+
+def test_write_routes_accept_own_origin_and_no_origin(env: Env) -> None:
+    for origin in (f"http://127.0.0.1:{env.port}", f"http://localhost:{env.port}"):
+        assert _decide(env, 0, "municipality", "a", headers={"Origin": origin}).status_code == 200
+
+
+def test_unknown_post_routes_stay_405(env: Env) -> None:
+    for path in ("/api/reports", "/api/stats", "/api/reports/0", "/api/reports/0/other"):
+        assert env.client.post(path, json={}).status_code == 405, path
+    assert env.client.post("/api/reports/9/done", json={}).status_code == 404
+
+
+def test_get_on_a_write_route_is_404(env: Env) -> None:
+    assert env.client.get("/api/reports/0/decisions").status_code == 404
+    assert env.client.get("/api/reports/0/done").status_code == 404
+
+
+def test_oversized_body_is_refused(env: Env) -> None:
+    response = env.client.post("/api/reports/0/decisions", content=b" " * 300_000, headers={
+        "Content-Type": "application/json"})  # fmt: skip
+    assert response.status_code == 413
+    assert not _state_file(env).exists()
+
+
+# ---------------------------------------------------------------- the lock
+
+
+def test_concurrent_writes_are_not_lost(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two writes at the same moment: read-modify-write is inside one lock."""
+    real = save_state
+
+    def slow(path: Path, state: object) -> None:
+        time.sleep(0.15)  # a window in which the other request would read the old file
+        real(path, state)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr("estratos.keycheck_server.save_state", slow)
+    results: dict[str, int] = {}
+
+    def go(key: str) -> None:
+        with httpx.Client(base_url=env.base) as client:
+            r = client.post("/api/reports/0/decisions", json={"key": key, "action": "a"})
+            results[key] = r.status_code
+
+    threads = [threading.Thread(target=go, args=(k,)) for k in ("municipality", "cause")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == {"municipality": 200, "cause": 200}
+    assert sorted(load_state(_state_file(env)).reports["9/1"].decisions) == [
+        "cause",
+        "municipality",
+    ]
+
+
+# ---------------------------------------------------------------- errors
+
+
+def test_a_write_failure_is_generic_and_quiet(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_args: object) -> None:
+        raise OSError(f"{env.tmp}/{SECRET_EDIT}")
+
+    monkeypatch.setattr("estratos.keycheck_server.save_state", boom)
+    response = _decide(env, 0, "municipality", "a")
+    assert response.status_code == 500
+    assert response.headers["content-type"] == "application/json"
+    assert str(env.tmp) not in response.text and SECRET_EDIT not in response.text
+    err = capfd.readouterr().err
+    assert str(env.tmp) not in err and SECRET_EDIT not in err
+    assert "Traceback" not in err and len(err.splitlines()) <= 2
+
+
+def test_validation_errors_do_not_echo_the_values(env: Env) -> None:
+    response = _decide(env, 0, "municipality", "edit", {"value": [SECRET_EDIT], "page": 1})
+    assert response.status_code == 422
+    assert SECRET_EDIT not in response.text
+
+
+# ---------------------------------------------------------------- key-stats
+
+
+def _stats_args(env: Env) -> list[str]:
+    return [
+        "key-stats",
+        "--split", str(env.tmp / "split.json"),
+        "--drafts", str(env.tmp / "drafts"),
+        "--state", str(_state_file(env)),
+        "--full-check", str(env.tmp / "kept" / "full-check.json"),
+    ]  # fmt: skip
+
+
+def test_key_stats_prints_counts_only(env: Env) -> None:
+    _resolve_all(env, 0, edit_municipality=True)
+    detail = env.client.get("/api/reports/0").json()
+    assert any(d["key"] == "fieldwork_years" for d in detail["diffs"])
+    _decide(env, 0, "fieldwork_years", "drop")
+    _pin_and_catalogue(env, "9/1")
+    env.client.post("/api/reports/0/done", json={})
+    api = env.client.get("/api/stats").json()
+    result = runner.invoke(cli.app, _stats_args(env))
+    assert result.exit_code == 0
+    out = result.output
+    assert "reports done  1/3" in out
+    assert f"units  {api['units']}" in out and f"agreed  {api['agreed']}" in out
+    assert f"shared errors  {api['shared_errors']}" in out
+    assert "not trusted" in out
+    for secret in (SECRET_EDIT, SECRET_A_VALUE, SECRET_B_VALUE, "9/1", str(env.tmp)):
+        assert secret not in out
+
+
+def test_key_stats_with_nothing_done_exits_0(env: Env) -> None:
+    result = runner.invoke(cli.app, _stats_args(env))
+    assert result.exit_code == 0 and "reports done  0/3" in result.output
+    assert "not trusted" not in result.output  # no data yet is not a failed check
+
+
+def test_key_stats_without_a_full_check_list_still_exits_0(tmp_path: Path) -> None:
+    _db, split, drafts = _build_inputs(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        [
+            "key-stats", "--split", str(split), "--drafts", str(drafts),
+            "--state", str(tmp_path / "s.json"), "--full-check", str(tmp_path / "none.json"),
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 0  # the ticket says it exits 0: no list yet means nothing counted
+    assert "reports done  0/3" in result.output and "no data yet" in result.output
+    assert "full-check list is missing" in result.output
+
+
+# ---------------------------------------------------------------- fix cycle 1
+
+
+def _post_raw(env: Env, path: str, lines: list[tuple[str, str]], body: bytes) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=5)
+    try:
+        conn.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
+        for name, value in [("Host", f"127.0.0.1:{env.port}"), *lines]:
+            conn.putheader(name, value)
+        conn.endheaders(body)
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+JSON_TYPE = ("Content-Type", "application/json")
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_a_null_or_empty_body_gets_a_json_error(env: Env, path: str) -> None:
+    for body in (b"null", b"", b"[]", b"7"):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, path, lines, body)
+        if path.endswith("done") and body in (b"[]", b"7", b"null"):
+            assert status in (400, 409), body  # the done route reads no body
+            continue
+        assert status in (400, 422), body
+        assert "error" in json.loads(raw)
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", WRITE_ROUTES)
+def test_no_length_or_chunked_gets_411(env: Env, path: str) -> None:
+    status, raw = _post_raw(env, path, [JSON_TYPE], b"")
+    assert status == 411 and "error" in json.loads(raw)
+    chunked = [JSON_TYPE, ("Transfer-Encoding", "chunked")]
+    status, raw = _post_raw(env, path, chunked, b"0\r\n\r\n")
+    assert status == 411 and "error" in json.loads(raw)
+    assert not _state_file(env).exists()
+
+
+def test_a_deeply_nested_body_is_a_client_error(
+    env: Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    deep = b"[" * 20000
+    for body in (
+        deep,
+        b'{"key":"municipality","action":"edit","edited":' + b"[" * 900 + b"]" * 900 + b"}",
+    ):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, "/api/reports/0/decisions", lines, body)
+        assert status in (400, 422), len(body)  # never a 500
+        assert "state file" not in json.loads(raw)["error"]
+    assert not _state_file(env).exists()
+    assert "Traceback" not in capfd.readouterr().err
+    assert env.client.get("/api/reports").status_code == 200
+
+
+def test_done_cannot_interleave_with_a_decision(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The done request saves, then writes the key; a decision must not slip in between."""
+    from estratos import keycheck_server
+
+    _resolve_all(env, 0)
+    _pin_and_catalogue(env, "9/1")
+    real = keycheck_server.write_outputs
+    first = threading.Event()
+
+    def slow(*args: object, **kwargs: object) -> None:
+        if not first.is_set():
+            first.set()
+            time.sleep(0.3)  # the window between the saved state and the written key
+        real(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(keycheck_server, "write_outputs", slow)
+    codes: dict[str, int] = {}
+
+    def done() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            codes["done"] = c.post("/api/reports/0/done", json={}).status_code
+
+    def decide() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            r = c.post("/api/reports/0/decisions", json={"key": "municipality", "action": "b"})
+            codes["decide"] = r.status_code
+
+    t1 = threading.Thread(target=done)
+    t1.start()
+    assert first.wait(5), "the done request never reached the key write"
+    time.sleep(0.05)
+    t2 = threading.Thread(target=decide)
+    t2.start()
+    t1.join()
+    t2.join()
+    assert codes == {"done": 200, "decide": 200}
+    assert load_state(_state_file(env)).reports["9/1"].done is False  # reopened by the decision
+    assert json.loads((env.tmp / "key.json").read_text()) == {}  # and the key agrees
+
+
+def test_save_key_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from estratos import keymerge
+
+    path = tmp_path / "key.json"
+    path.write_text("old")
+
+    def boom(*_a: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError, match="disk"):
+        keymerge.save_key(path, {"9/1": {"x": 1}})
+    assert path.read_text() == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["key.json"]  # no half-written temp left
+
+
+def test_startup_rewrites_key_and_log_from_the_state(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin_and_catalogue(env, "9/1")
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    good_key = (env.tmp / "key.json").read_text()
+    (env.tmp / "key.json").write_text("{}")  # a crash between the state and the outputs
+    (env.tmp / "decisions.json").unlink()
+    server = make_server(
+        db=env.tmp / "t.db",
+        drafts=env.tmp / "drafts",
+        split=env.tmp / "split.json",
+        state=_state_file(env),
+        full_check=env.tmp / "kept" / "full-check.json",
+        key_out=env.tmp / "key.json",
+        log_out=env.tmp / "decisions.json",
+        port=0,
+    )
+    server.server_close()
+    assert (env.tmp / "key.json").read_text() == good_key
+    assert (env.tmp / "decisions.json").exists()
+
+
+def _start_on(env: Env) -> KeyCheckServer:
+    return make_server(
+        db=env.tmp / "t.db",
+        drafts=env.tmp / "drafts",
+        split=env.tmp / "split.json",
+        state=_state_file(env),
+        full_check=env.tmp / "kept" / "full-check.json",
+        key_out=env.tmp / "key.json",
+        log_out=env.tmp / "decisions.json",
+        port=0,
+    )
+
+
+def test_startup_never_shrinks_a_key_the_state_cannot_explain(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")  # a state exists, but nothing is done
+    kept = '{"9/2": {"x": 1}}\n'
+    (env.tmp / "key.json").write_text(kept)
+    with pytest.raises(ServerSetupError, match="9/2") as info:
+        _start_on(env).server_close()
+    assert "9/1" not in str(info.value) and "x" not in str(info.value).split("9/2")[1]
+    assert (env.tmp / "key.json").read_text() == kept  # untouched
+    result = runner.invoke(
+        cli.app,
+        [*_args(env.tmp, env.tmp / "t.db", env.tmp / "split.json", env.tmp / "drafts")],
+    )
+    assert result.exit_code == 1 and "9/2" in result.output
+
+
+def test_startup_with_nothing_done_proceeds(env: Env) -> None:
+    _decide(env, 0, "municipality", "a")
+    _start_on(env).server_close()  # no key.json at all
+    assert not (env.tmp / "key.json").exists()
+    (env.tmp / "key.json").write_text("{}\n")  # or an empty one
+    _start_on(env).server_close()
+    assert (env.tmp / "key.json").read_text() == "{}\n"
+
+
+def test_startup_without_a_state_file_writes_nothing(tmp_path: Path) -> None:
+    db, split, drafts = _build_inputs(tmp_path)
+    server = make_server(
+        db=db, drafts=drafts, split=split, state=tmp_path / "s" / "state.json",
+        full_check=tmp_path / "f.json", key_out=tmp_path / "key.json",
+        log_out=tmp_path / "d.json", port=0,
+    )  # fmt: skip
+    server.server_close()
+    assert not (tmp_path / "key.json").exists() and not (tmp_path / "d.json").exists()
+
+
+def test_only_the_validated_form_of_an_edit_is_stored(env: Env) -> None:
+    edited = {"value": SECRET_EDIT, "page": 4, "quote": "  texto  ", "junk": "extra", "n": [1]}
+    detail = _decide(env, 0, "municipality", "edit", edited).json()
+    stored = detail["decisions"]["municipality"]["edited"]
+    assert stored == {"value": SECRET_EDIT, "page": 4, "quote": "texto"}
+    saved = json.loads(_state_file(env).read_text())
+    assert saved["reports"]["9/1"]["decisions"]["municipality"]["edited"] == stored
+    assert "junk" not in _state_file(env).read_text()
+    precision = _decide(env, 0, "location.precision", "edit", "address").json()
+    assert precision["decisions"]["location.precision"]["edited"] == "address"
+
+
+# ---------------------------------------------------------------- the page (static checks)
+
+
+def _asset(name: str) -> str:
+    return (resources.files("estratos") / "keycheck_static" / name).read_text()
+
+
+def test_page_never_inserts_html_or_loads_remote_things() -> None:
+    js, html, css = _asset("app.js"), _asset("index.html"), _asset("app.css")
+    for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert banned not in js
+    for text in (js, html, css):
+        assert "http://" not in text and "https://" not in text and "@import" not in text
+
+
+def test_page_has_every_shortcut_and_a_button_per_action() -> None:
+    js = _asset("app.js")
+    for key in ('"j"', '"k"', '"1"', '"a"', '"2"', '"b"', '"e"', '"x"', '"u"', '"]"', '"["', '"?"'):
+        assert key in js, key
+    assert "ctrlKey" in js and '"Enter"' in js
+    assert "checked by hand" not in js  # the marker is the server's rule
+    html = _asset("index.html")
+    assert "not trusted" in js and 'id="stats"' in html and 'id="done-button"' in html
+    assert 'id="help"' in html
+
+
+def test_only_the_edit_form_swallows_keys_and_focus_returns_to_the_page() -> None:
+    js = _asset("app.js")
+    assert 'closest("input, select, textarea")' not in js  # a checkbox must not swallow keys
+    assert "form.edit input" in js and "form.edit textarea" in js
+    assert "window.focus()" in js
+    assert js.count("focusPage()") >= 5  # jump, load, form closed, help closed, checkbox
+
+
+def test_no_decision_key_runs_while_the_edit_form_is_open() -> None:
+    js = _asset("app.js")
+    assert "if (view.editing) return;" in js  # in the key handler, before any shortcut
+    assert 'if (view.editing || !$("help").hidden) return;' in js  # focusPage leaves the form
+
+
+def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
+    js = _asset("app.js")
+    assert 'el("iframe"' in js
+    assert '$("pdf").src' not in js  # a live viewer that is not ready ignores a new src

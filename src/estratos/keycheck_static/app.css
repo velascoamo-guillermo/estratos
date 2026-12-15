@@ -5,7 +5,10 @@ header#top { display: flex; gap: 1.5rem; align-items: center; padding: 0.5rem 1r
 header#top h1 { font-size: 1rem; margin: 0; }
 .progress { display: flex; gap: 0.5rem; align-items: center; }
 .progress progress { width: 9rem; }
-.readonly { margin-left: auto; font-size: 0.8rem; opacity: 0.8; }
+#stats { margin-left: auto; font-size: 0.85rem; }
+#stats .bad { background: #b71c1c; padding: 0 0.4rem; border-radius: 3px; font-weight: 700; }
+#stats .good { color: #a5d6a7; }
+#help-button { font-weight: 700; cursor: pointer; }
 #layout { display: grid; grid-template-columns: 11rem minmax(0, 1fr) minmax(0, 1.2fr);
   height: calc(100vh - 2.6rem); }
 #reports { overflow-y: auto; border-right: 1px solid #ccc; background: #fff; }
@@ -38,3 +41,27 @@ td blockquote { margin: 0.2rem 0 0; padding-left: 0.5rem; border-left: 3px solid
 button.page { font-size: 0.8em; padding: 0 0.35rem; cursor: pointer; }
 .decided { font-size: 0.8em; color: #2e7d32; }
 .pending-note { color: #b71c1c; }
+
+#toolbar { display: flex; gap: 1rem; align-items: center; justify-content: space-between;
+  margin-bottom: 0.4rem; }
+#done-button { padding: 0.3rem 0.8rem; cursor: pointer; }
+#pending-note { color: #b71c1c; margin-bottom: 0.3rem; }
+#message { color: #b71c1c; font-weight: 600; min-height: 1.2em; margin-bottom: 0.3rem; }
+tr.cursor td { outline: 2px solid #1565c0; outline-offset: -2px; }
+tr.decided-row td { opacity: 0.75; }
+td.unit .actions { display: flex; flex-wrap: wrap; gap: 0.2rem; margin-top: 0.3rem; }
+td.unit .actions button { font-size: 0.75em; padding: 0 0.3rem; cursor: pointer; }
+td.unit .actions kbd { font-size: 0.85em; opacity: 0.7; margin-right: 0.15rem; }
+tr.editrow td { background: #e8eaf6; }
+form.edit { display: grid; gap: 0.4rem; }
+form.edit fieldset { border: 1px solid #9fa8da; padding: 0.3rem 0.5rem; }
+form.edit label { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 0.4rem;
+  align-items: start; margin: 0.15rem 0; }
+form.edit input, form.edit select, form.edit textarea { font: inherit; min-width: 0; }
+form.edit textarea { min-height: 3.5rem; }
+form.edit .buttons { display: flex; gap: 0.5rem; }
+#help { position: fixed; inset: 15% 25%; background: #fff; border: 2px solid #263238;
+  padding: 1rem 1.5rem; overflow: auto; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); z-index: 10; }
+#help[hidden] { display: none; }
+#help dt { font-weight: 700; float: left; clear: left; width: 6rem; }
+#help dd { margin: 0 0 0.3rem 6rem; }

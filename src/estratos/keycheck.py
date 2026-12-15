@@ -6,9 +6,7 @@ values or quotes.
 """
 
 import json
-import os
 import random
-import tempfile
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,12 +34,14 @@ from estratos.keymerge import (
     shared_error_rate,
     unit_payloads,
     validate_edit,
+    write_atomic,
 )
 from estratos.record import ExcavationRecord
 
 Action = Literal["a", "b", "edit", "drop", "confirm"]
 FULL_CHECK_SIZE = 10
 FULL_CHECK_SEED = 29  # the one seed that draws the full-check reports; never change it
+HAND_CHECKED_QUOTE = "checked by hand"  # stored when an edit leaves its quote blank
 
 _CHOICE: dict[str, Choice] = {"a": "a", "b": "b", "edit": "edited", "drop": "drop", "confirm": "a"}
 _TABLE: dict[Status, dict[str, DraftError]] = {
@@ -198,7 +198,7 @@ def ensure_full_check(path: Path, handles: Sequence[str], seed: int) -> list[str
     body = _FullCheckFile(
         seed=seed, created=datetime.now(UTC).isoformat(timespec="seconds"), handles=chosen
     )
-    _write_atomic(path, body.model_dump_json(indent=2) + "\n")
+    write_atomic(path, body.model_dump_json(indent=2) + "\n")
     return chosen
 
 
@@ -237,18 +237,6 @@ class CheckState(BaseModel):
     reports: dict[str, ReportState] = Field(default_factory=dict)
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def load_state(path: Path) -> CheckState:
     if not path.exists():
         return CheckState()
@@ -260,7 +248,7 @@ def load_state(path: Path) -> CheckState:
 
 
 def save_state(path: Path, state: CheckState) -> None:
-    _write_atomic(path, state.model_dump_json(indent=2) + "\n")
+    write_atomic(path, state.model_dump_json(indent=2) + "\n")
 
 
 def _entry(state: CheckState, handle: str) -> ReportState:
@@ -284,6 +272,15 @@ def _present(report: KeyReport, key: str) -> bool:
     return key in unit_payloads(report.a) or key in unit_payloads(report.b)
 
 
+def _validated_form(checked: object) -> JsonValue:
+    """What validation kept of an edit: no unknown fields, quotes stripped, enums as text."""
+    if isinstance(checked, BaseModel):
+        return checked.model_dump(mode="json")
+    if isinstance(checked, list):
+        return [_validated_form(item) for item in cast(list[object], checked)]
+    return cast(JsonValue, getattr(checked, "value", checked))
+
+
 def record_decision(
     state: CheckState,
     report: KeyReport,
@@ -301,7 +298,7 @@ def record_decision(
     if action == "edit":
         if edited is None:
             raise DecisionError(f"{report.handle}: an edit of {key} needs the edited value")
-        validate_edit(key, edited)
+        edited = _validated_form(validate_edit(key, edited))
     if status == "agree" and action == "drop" and not _present(report, key):
         draft_error = "none"  # nothing to remove: not a shared error
     decision = StoredDecision(
@@ -313,6 +310,17 @@ def record_decision(
     _entry(state, report.handle).decisions[key] = decision
 
 
+def with_hand_marker(edited: JsonValue) -> JsonValue:
+    """An edited value whose blank quotes hold the fixed marker; the input is not changed."""
+    if isinstance(edited, list):
+        return [with_hand_marker(item) for item in edited]
+    if isinstance(edited, dict):
+        quote = edited.get("quote", "")
+        blank = quote is None or (isinstance(quote, str) and not quote.strip())
+        return {**edited, "quote": HAND_CHECKED_QUOTE} if blank else dict(edited)
+    return edited
+
+
 def add_unit(state: CheckState, report: KeyReport, unit: NewUnit) -> None:
     """Record a structure, period or find that neither draft has (a shared miss)."""
     if not report.full_check:
@@ -322,9 +330,9 @@ def add_unit(state: CheckState, report: KeyReport, unit: NewUnit) -> None:
         raise DecisionError(f"{report.handle}: {unit.key} is not a structure, period or find")
     if any(d.key == unit.key for d in report.comparison.diffs):
         raise DecisionError(f"{report.handle}: {unit.key} is already a unit; decide it instead")
-    validate_edit(unit.key, unit.value)
+    kept = _validated_form(validate_edit(unit.key, unit.value))
     decision = StoredDecision(
-        key=unit.key, choice="edited", edited=unit.value, draft_error="both", added=True
+        key=unit.key, choice="edited", edited=kept, draft_error="both", added=True
     )
     _entry(state, report.handle).decisions[unit.key] = decision
 
@@ -445,7 +453,7 @@ def write_outputs(
             for r in done
         },
     }
-    _write_atomic(log_path, json.dumps(log, ensure_ascii=False, indent=2) + "\n")
+    write_atomic(log_path, json.dumps(log, ensure_ascii=False, indent=2) + "\n")
 
 
 def shared_error_stats(reports: Sequence[KeyReport], state: CheckState) -> SharedErrorStats:
@@ -469,3 +477,21 @@ def shared_error_stats(reports: Sequence[KeyReport], state: CheckState) -> Share
         comparisons.append(r.comparison.model_copy(update={"diffs": [*r.comparison.diffs, *extra]}))
         decisions[r.handle] = list(rs.decisions.values())
     return shared_error_rate(comparisons, decisions, {r.handle for r in counted})
+
+
+class Progress(BaseModel):
+    reports_done: int
+    reports_total: int
+    full_check_done: int
+    full_check_total: int
+
+
+def progress(reports: Sequence[KeyReport], state: CheckState) -> Progress:
+    """How many reports are done, overall and among the full-check ones."""
+    full = [r for r in reports if r.full_check]
+    return Progress(
+        reports_done=sum(1 for r in reports if _is_done(state, r)),
+        reports_total=len(reports),
+        full_check_done=sum(1 for r in full if _is_done(state, r)),
+        full_check_total=len(full),
+    )

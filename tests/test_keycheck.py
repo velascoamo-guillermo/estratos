@@ -11,7 +11,6 @@ from typing import cast
 import pytest
 from pydantic import JsonValue, ValidationError
 
-from estratos import keycheck
 from estratos.keycheck import (
     CatalogueChoice,
     CheckState,
@@ -273,14 +272,14 @@ def test_save_state_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         replaced.append((src_, dst))
         real(src_, dst)
 
-    monkeypatch.setattr(keycheck.os, "replace", spy)
+    monkeypatch.setattr(os, "replace", spy)
     save_state(path, CheckState(reports={"9/1": ReportState()}))
     assert len(replaced) == 1
 
     def boom(src_: str, dst: str) -> None:
         raise OSError("disk")
 
-    monkeypatch.setattr(keycheck.os, "replace", boom)
+    monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
         save_state(path, CheckState())
     assert "9/1" in path.read_text() and path.read_text() != before
@@ -388,6 +387,18 @@ def test_unknown_key_and_wrong_action_on_agreed_unit(tmp_path: Path) -> None:
 NEW_KILN = NewUnit(
     key="structure:kiln/roman", value=ij(type="kiln", period="roman", description="Horno")
 )
+
+
+def test_add_unit_stores_the_validated_form_only(tmp_path: Path) -> None:
+    report = _reports(tmp_path, full=["9/1"])[0]
+    state = CheckState()
+    raw = ij(type="kiln", period="roman", description="Horno")
+    assert isinstance(raw, dict)
+    unit = NewUnit(key=NEW_KILN.key, value={**raw, "junk": "extra", "quote": "  texto  "})
+    add_unit(state, report, unit)
+    stored = state.reports[report.handle].decisions[NEW_KILN.key].edited
+    assert isinstance(stored, dict)
+    assert "junk" not in stored and stored["quote"] == "texto"
 
 
 def test_add_unit_only_in_full_check_mode(tmp_path: Path) -> None:
