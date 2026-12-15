@@ -1,5 +1,6 @@
 import json
 import time
+import webbrowser
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -10,7 +11,14 @@ import typer
 
 from estratos.fetch import download_pdf
 from estratos.iaph import IaphCatalogue, IaphItem, IaphSyncError, sync_iaph
-from estratos.keycheck import DraftFileError, SplitError, load_draft_pair, load_split
+from estratos.keycheck import (
+    DraftFileError,
+    KeyCheckError,
+    SplitError,
+    load_draft_pair,
+    load_split,
+)
+from estratos.keycheck_server import make_server
 from estratos.keymerge import (
     GROUPS,
     LIST_GROUPS,
@@ -293,6 +301,55 @@ def key_compare(
         one = len(diffs) - both
         pct = f"{100 * both / len(diffs):.0f}%" if diffs else "n/a"
         typer.echo(f"{group}  {both}  {one}  {pct}")
+
+
+@app.command("key-check")
+def key_check(
+    db: DbOption = Path("data/estratos.db"),
+    drafts: Annotated[Path, typer.Option(help="Folder with the a/ and b/ drafts.")] = Path(
+        "data/key-drafts"
+    ),
+    split: Annotated[Path, typer.Option(help="Answer-key split JSON.")] = Path(
+        "eval/key/split.json"
+    ),
+    state: Annotated[Path, typer.Option(help="Working state file.")] = Path(
+        "data/key-check/state.json"
+    ),
+    key_out: Annotated[Path, typer.Option(help="Where the finished key is written.")] = Path(
+        "eval/key/key.json"
+    ),
+    log_out: Annotated[Path, typer.Option(help="Where the decision log is written.")] = Path(
+        "eval/key/decisions.json"
+    ),
+    port: Annotated[int, typer.Option(min=0, max=65535, help="Port on 127.0.0.1.")] = 8765,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Do not open a browser.")
+    ] = False,
+) -> None:
+    """Check the answer key in a local page: the PDF beside the two drafts. Local only."""
+    try:
+        server = make_server(
+            db=db,
+            drafts=drafts,
+            split=split,
+            state=state,
+            key_out=key_out,
+            log_out=log_out,
+            port=port,
+        )
+    except (KeyCheckError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    try:
+        typer.echo(f"Key check at {server.url} (Ctrl-C to stop)")
+        if not no_browser:
+            webbrowser.open(server.url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            typer.echo("Stopped.")
+    finally:
+        server.server_close()
 
 
 @app.command("iaph-sync")

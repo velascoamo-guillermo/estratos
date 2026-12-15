@@ -121,7 +121,7 @@ def test_load_key_reports_split_order_and_canonical_handle(tmp_path: Path) -> No
     # the drafts of the first handle are stored under a different identity handle
     _write_form(drafts / "a" / "9_1.json", lambda d: d["identity"].update(handle="x/1"))  # type: ignore[union-attr]
     _write_form(drafts / "b" / "9_1.json", lambda d: d["identity"].update(handle="x/1"))  # type: ignore[union-attr]
-    reports = load_key_reports(split, drafts)
+    reports = load_key_reports(split, drafts, ())
     assert [r.handle for r in reports] == ["9/1", "9/2", "9/3"]
     assert all(r.comparison.handle == r.handle for r in reports)
     assert reports[0].a == rec(lambda d: d["identity"].update(handle="x/1"))  # type: ignore[union-attr]
@@ -136,7 +136,7 @@ def test_missing_draft_is_a_typed_error_naming_the_handle(tmp_path: Path) -> Non
     drafts, split = _make(tmp_path, ["9/1", "9/2"])
     (drafts / "b" / "9_2.json").unlink()
     with pytest.raises(DraftFileError, match="9/2") as info:
-        load_key_reports(split, drafts)
+        load_key_reports(split, drafts, ())
     assert "draft b" in str(info.value)
 
 
@@ -144,7 +144,7 @@ def test_invalid_draft_names_field_paths_never_values(tmp_path: Path) -> None:
     drafts, split = _make(tmp_path, ["9/1"])
     (drafts / "a" / "9_1.json").write_text(json.dumps({"municipality": "Valor Secreto"}))
     with pytest.raises(DraftFileError, match="9/1") as info:
-        load_key_reports(split, drafts)
+        load_key_reports(split, drafts, ())
     assert "municipality" in str(info.value)
     assert "Secreto" not in str(info.value)
 
@@ -153,7 +153,7 @@ def test_draft_that_is_not_json_does_not_leak(tmp_path: Path) -> None:
     drafts, split = _make(tmp_path, ["9/1"])
     (drafts / "a" / "9_1.json").write_text("Valor Secreto {")
     with pytest.raises(DraftFileError) as info:
-        load_key_reports(split, drafts)
+        load_key_reports(split, drafts, ())
     assert "Secreto" not in str(info.value)
 
 
@@ -161,7 +161,7 @@ def test_drafts_of_different_reports_are_a_typed_error(tmp_path: Path) -> None:
     drafts, split = _make(tmp_path, ["9/1"])
     _write_form(drafts / "b" / "9_1.json", lambda d: d["identity"].update(handle="9/9"))  # type: ignore[union-attr]
     with pytest.raises(DraftFileError, match="different reports"):
-        load_key_reports(split, drafts)
+        load_key_reports(split, drafts, ())
 
 
 @pytest.mark.parametrize(
@@ -182,7 +182,7 @@ def test_bad_split_is_a_typed_error(tmp_path: Path, content: str | None) -> None
     if content is not None:
         split.write_text(content)
     with pytest.raises(SplitError):
-        load_key_reports(split, tmp_path)
+        load_key_reports(split, tmp_path, ())
 
 
 # ---------------------------------------------------------------- full check
@@ -598,7 +598,7 @@ def test_finalise_confirmed_no_item_keeps_url_or_drops_catalogue(tmp_path: Path)
             data = json.loads((drafts / side / name).read_text())
             data["catalogue"] = None
             (drafts / side / name).write_text(json.dumps(data))
-    other = load_key_reports(split, drafts)[0]
+    other = load_key_reports(split, drafts, ())[0]
     s2 = CheckState()
     _ready(other, s2)
     set_catalogue(s2, other.handle, CatalogueChoice(iaph_id=None))

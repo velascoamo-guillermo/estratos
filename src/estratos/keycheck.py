@@ -41,6 +41,7 @@ from estratos.record import ExcavationRecord
 
 Action = Literal["a", "b", "edit", "drop", "confirm"]
 FULL_CHECK_SIZE = 10
+FULL_CHECK_SEED = 29  # the one seed that draws the full-check reports; never change it
 
 _CHOICE: dict[str, Choice] = {"a": "a", "b": "b", "edit": "edited", "drop": "drop", "confirm": "a"}
 _TABLE: dict[Status, dict[str, DraftError]] = {
@@ -142,7 +143,7 @@ def load_draft_pair(drafts: Path, handle: str) -> tuple[ExcavationRecord, Excava
 
 
 def load_key_reports(
-    split_path: Path, drafts_dir: Path, full_check: Collection[str] = ()
+    split_path: Path, drafts_dir: Path, full_check: Collection[str]
 ) -> list[KeyReport]:
     """Every key report in split order, compared with the split handle as canonical.
 
