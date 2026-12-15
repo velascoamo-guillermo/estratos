@@ -1130,8 +1130,10 @@ def test_only_the_edit_form_swallows_keys_and_focus_returns_to_the_page() -> Non
 
 def test_no_decision_key_runs_while_the_edit_form_is_open() -> None:
     js = _asset("app.js")
-    assert "if (view.editing) return;" in js  # in the key handler, before any shortcut
-    assert 'if (view.editing || !$("help").hidden) return;' in js  # focusPage leaves the form
+    # a smoke guard only: the behaviour is shown by the headless-browser run in the PR
+    assert "if (formOpen()) return;" in js  # in the key handler, before any shortcut
+    assert 'if (formOpen() || !$("help").hidden) return;' in js  # focusPage leaves the form
+    assert "return view.editing !== null || view.adding;" in js  # the add form counts as a form
 
 
 def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
@@ -1153,7 +1155,9 @@ def _kiln(**over: object) -> dict[str, object]:
     }  # fmt: skip
 
 
-def _add(env: Env, i: int, key: str = KILN_KEY, value: object = None, **kw: object) -> httpx.Response:
+def _add(
+    env: Env, i: int, key: str = KILN_KEY, value: object = None, **kw: object
+) -> httpx.Response:
     body = {"key": key, "value": _kiln() if value is None else value}
     return env.client.post(f"/api/reports/{i}/units", json=body, **kw)  # pyright: ignore[reportArgumentType]
 
@@ -1245,9 +1249,15 @@ def test_an_added_unit_is_logged_and_counted_without_its_values(env: Env) -> Non
 
 
 def test_a_unit_can_be_added_in_every_group(env: Env) -> None:
-    period = {"period": "modern", "evidence": "finds_only", "page": 3, "quote": "q"}
-    find = {"category": "ceramics", "period": "roman", "description": "x", "page": 3, "quote": "q"}
-    for key, value in (("period:modern", period), ("find:ceramics/roman", find)):
+    period = {"period": "modern", "evidence": "finds_only", "page": 3, "quote": "quote text"}
+    find = {
+        "category": "coins",
+        "period": "roman",
+        "description": "x",
+        "page": 3,
+        "quote": "quote text",
+    }
+    for key, value in (("period:modern", period), ("find:coins/roman", find)):
         response = _add(env, 0, key, value)
         assert response.status_code == 200, response.text
         assert response.json()["decisions"][key]["draft_error"] == "both"
@@ -1264,7 +1274,10 @@ def test_an_invalid_unit_is_422_and_changes_nothing_and_echoes_no_value(env: Env
     _decide(env, 0, "municipality", "a")
     before = _state_file(env).read_bytes()
     bodies: list[tuple[str, object]] = [
-        (KILN_KEY, {"type": "kiln", "period": "roman", "description": SECRET_DESCRIPTION}),  # no page
+        (
+            KILN_KEY,
+            {"type": "kiln", "period": "roman", "description": SECRET_DESCRIPTION},
+        ),  # no page
         (KILN_KEY, _kiln(page=0)),
         ("structure:pit/roman", _kiln()),  # the key does not match the value
         ("municipality", {"value": SECRET_DESCRIPTION, "page": 1, "quote": "q"}),  # not addable
@@ -1275,8 +1288,9 @@ def test_an_invalid_unit_is_422_and_changes_nothing_and_echoes_no_value(env: Env
         response = _add(env, 0, key, value)
         assert response.status_code == 422, key
         assert SECRET_DESCRIPTION not in response.text
-    for body in ([], {"key": 1, "value": {}}, {"value": _kiln()}, {"key": KILN_KEY}):
-        assert env.client.post("/api/reports/0/units", json=body).status_code == 422
+    shapes: list[object] = [[], {"key": 1, "value": {}}, {"value": _kiln()}, {"key": KILN_KEY}]
+    for shape in shapes:
+        assert env.client.post("/api/reports/0/units", json=shape).status_code == 422
     assert _state_file(env).read_bytes() == before
 
 
@@ -1379,3 +1393,19 @@ def test_the_full_check_file_is_read_back_unchanged(env: Env) -> None:
     assert json.loads(written)["handles"] == choose_full_check(HANDLES, FULL_CHECK_SEED)
     _start_on(env).server_close()  # a second start reads it and does not touch it
     assert path.read_bytes() == written
+
+
+def test_the_kept_full_check_list_is_ten_reports_drawn_with_the_pinned_seed() -> None:
+    root = Path(__file__).resolve().parent.parent / "eval" / "key"
+    kept = json.loads((root / "full-check.json").read_text())
+    handles = json.loads((root / "split.json").read_text())
+    pool = [*handles["dev"], *handles["heldout"]]
+    assert kept["seed"] == FULL_CHECK_SEED and len(kept["handles"]) == 10
+    assert kept["handles"] == choose_full_check(pool, FULL_CHECK_SEED)
+
+
+def test_the_page_has_the_mode_badge_the_add_control_and_the_enter_and_add_keys() -> None:
+    html, js = _asset("index.html"), _asset("app.js")
+    assert 'id="mode-badge"' in html and 'id="add-unit-button"' in html and 'id="add-box"' in html
+    assert "/units" in js and '"Enter"' in js and '"n"' in js
+    assert "formKey" in js  # a plain Enter never submits a form; Esc and Ctrl+Enter do

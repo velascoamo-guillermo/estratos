@@ -2,7 +2,7 @@
 
 // The page keeps no decision state: every change goes to the server and the whole view is
 // drawn again from what comes back. Everything from the server is inserted with textContent,
-// never as HTML. Only the cursor, the open edit form and the show-all switch live here.
+// never as HTML. Only the cursor, the open forms (edit, add-unit) and the show-all switch live here.
 const $ = (id) => document.getElementById(id);
 
 const view = {
@@ -13,6 +13,7 @@ const view = {
   file: 0,
   cursor: null, // the unit key under the cursor
   editing: null, // the unit key whose edit form is open
+  adding: false, // the add-a-missed-unit form is open
   showAll: false,
 };
 
@@ -97,8 +98,12 @@ function showPage(page) {
 
 // Keys are read on the page itself: take the focus back from a checkbox, a button, a closed
 // form or a viewer.
+function formOpen() {
+  return view.editing !== null || view.adding;
+}
+
 function focusPage() {
-  if (view.editing || !$("help").hidden) return; // never pull the focus out of an open form
+  if (formOpen() || !$("help").hidden) return; // never pull the focus out of an open form
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   window.focus();
 }
@@ -229,8 +234,125 @@ function renderTable() {
     table.append(body);
     box.append(table);
   }
+  const added = addedUnits();
+  if (added.length > 0) box.append(addedTable(added));
   const current = box.querySelector("tr.cursor");
-  if (current && !view.editing) current.scrollIntoView({ block: "nearest" });
+  if (current && !formOpen()) current.scrollIntoView({ block: "nearest" });
+}
+
+// ------------------------------------------------------------ units both drafts missed
+
+function addedUnits() {
+  return Object.values(view.detail.decisions).filter((d) => d.added);
+}
+
+function addedTable(units) {
+  const table = el("table", { class: "added" });
+  table.append(el("caption", { text: "added units (neither draft has them)" }));
+  const body = el("tbody");
+  for (const decision of units) {
+    const unit = el("td", { class: "unit" }, document.createTextNode(keyText(decision.key)));
+    const remove = el("button", { type: "button", onclick: () => enqueue(() => removeAdded(decision.key)) });
+    remove.append(el("kbd", { text: "-" }), document.createTextNode("remove"));
+    unit.append(el("div", { class: "actions" }, remove));
+    body.append(el("tr", { class: "added-row" }, unit, payloadCell(decision.edited)));
+  }
+  table.append(body);
+  return table;
+}
+
+// Each kind of unit: the key head and the fields of its form, in order. The key is only the
+// address; the server checks that the key and the value fit before anything is stored.
+const ADD_KINDS = {
+  structure: ["type", "period", "description", "count", "individuals", "page", "quote"],
+  period: ["period", "evidence", "date_from", "date_to", "dates_text", "page", "quote"],
+  find: ["category", "period", "description", "page", "quote"],
+};
+
+function addKey(kind, values) {
+  if (kind === "period") return "period:" + values.period;
+  return kind + ":" + (kind === "structure" ? values.type : values.category) + "/" + values.period;
+}
+
+function firstValue(name) {
+  const list = ATTRIBUTE_LISTS[name];
+  return list ? Object.keys(view.detail.labels[list] || {})[0] : null;
+}
+
+function addFields(kind) {
+  const fields = el("div", { class: "fields" });
+  for (const name of ADD_KINDS[kind]) {
+    fields.append(el("label", {}, el("span", { text: name }), fieldControl("add", name, firstValue(name))));
+  }
+  return fields;
+}
+
+function addForm() {
+  const form = el("form", { class: "edit add" });
+  const kind = el("select", { name: "kind" });
+  for (const name of Object.keys(ADD_KINDS)) kind.append(el("option", { value: name, text: name }));
+  let fields = addFields(kind.value);
+  kind.addEventListener("change", () => {
+    const next = addFields(kind.value);
+    fields.replaceWith(next);
+    fields = next;
+  });
+  form.append(el("label", {}, el("span", { text: "unit" }), kind), fields);
+  form.append(
+    el(
+      "div",
+      { class: "buttons" },
+      el("button", { type: "submit", text: "add the unit" }),
+      el("button", { type: "button", text: "cancel (Esc)", onclick: closeAdd }),
+    ),
+  );
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const values = {};
+    for (const control of fields.querySelectorAll("[name]")) values[control.name] = readControl(control);
+    const key = addKey(kind.value, values);
+    enqueue(() => sendUnit(key, values));
+  });
+  form.addEventListener("keydown", (event) => formKey(event, form));
+  queueMicrotask(() => kind.focus());
+  return form;
+}
+
+function renderAdd() {
+  const box = $("add-box");
+  box.replaceChildren();
+  const full = view.detail.full_check;
+  $("add-unit-button").hidden = !full || view.adding;
+  if (full && view.adding) box.append(addForm());
+}
+
+function openAdd() {
+  if (!view.detail.full_check) return;
+  view.adding = true;
+  view.editing = null;
+  setMessage("");
+  renderTable();
+  renderAdd();
+}
+
+function closeAdd() {
+  view.adding = false;
+  renderAdd();
+  focusPage();
+}
+
+async function sendUnit(key, value) {
+  setMessage("");
+  const detail = await postJson("/api/reports/" + view.index + "/units", { key, value });
+  view.adding = false;
+  await applyDetail(detail);
+  focusPage();
+}
+
+async function removeAdded(key) {
+  setMessage("");
+  const detail = await postJson("/api/reports/" + view.index + "/decisions", { key, action: "remove" });
+  await applyDetail(detail);
 }
 
 // ------------------------------------------------------------ the edit form
@@ -305,6 +427,19 @@ function prefill(key) {
   return null;
 }
 
+// A form acts on Esc and Ctrl+Enter only: a plain Enter in a field or a list never submits it
+// (a button keeps its own Enter, and a text area its new line).
+function formKey(event, form) {
+  if (event.key !== "Enter") return;
+  if (event.ctrlKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    form.requestSubmit();
+  } else if (event.target.tagName === "INPUT" || event.target.tagName === "SELECT") {
+    event.preventDefault();
+  }
+}
+
 function editRow(diff) {
   const start = prefill(diff.key);
   const many = Array.isArray(start);
@@ -337,13 +472,7 @@ function editRow(diff) {
     const items = Array.from(groups.children).map(readGroup);
     enqueue(() => send(diff.key, "edit", many ? items : items[0]));
   });
-  form.addEventListener("keydown", (event) => {
-    if (event.ctrlKey && event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      form.requestSubmit();
-    }
-  });
+  form.addEventListener("keydown", (event) => formKey(event, form));
   const cell = el("td", { colspan: "3" }, form);
   const row = el("tr", { class: "editrow" }, cell);
   queueMicrotask(() => {
@@ -356,6 +485,8 @@ function editRow(diff) {
 function openEdit(key) {
   view.cursor = key;
   view.editing = key;
+  view.adding = false;
+  renderAdd();
   setMessage("");
   renderTable();
 }
@@ -439,6 +570,9 @@ function renderSummary() {
     d.units_left + " units left",
   ];
   $("summary").replaceChildren(el("span", { text: parts.join(" · ") }));
+  const badge = $("mode-badge");
+  badge.textContent = d.full_check ? "check in full" : "standard check";
+  badge.className = d.full_check ? "mode full" : "mode";
   const notes = {
     pin: "pin (placed with the map: a later step)",
     catalogue: "catalogue choice (a later step)",
@@ -520,11 +654,13 @@ function renderAll() {
   renderList();
   renderSummary();
   renderTable();
+  renderAdd();
 }
 
 async function openReport(index) {
   view.index = index;
   view.editing = null;
+  view.adding = false;
   view.detail = await getJson("/api/reports/" + index);
   view.stats = await getJson("/api/stats");
   view.reports = await getJson("/api/reports");
@@ -551,6 +687,8 @@ const SHORTCUTS = [
   ["1 or a", "take A (confirm an agreed unit)"],
   ["2 or b", "take B"],
   ["e", "edit"],
+  ["Enter", "confirm the agreed unit (check in full only)"],
+  ["n", "add a unit both drafts missed (check in full only)"],
   ["x", "drop"],
   ["u", "undo the decision"],
   ["] / [", "next / previous report"],
@@ -564,8 +702,15 @@ function toggleHelp(show) {
   if ($("help").hidden) focusPage();
 }
 
+// Enter confirms an agreed, still undecided unit of a report that is checked in full.
+function confirmable() {
+  const unit = view.cursor ? diffOf(view.cursor) : null;
+  const ok = view.detail && view.detail.full_check && unit && unit.status === "agree";
+  return ok && !view.detail.decisions[unit.key] ? unit : null;
+}
+
 function handleKey(key) {
-  if (view.editing) return; // a form is open: no shortcut may act on the unit being edited
+  if (formOpen()) return; // a form is open: no shortcut may act on the unit being edited
   const unit = view.cursor && diffOf(view.cursor) ? diffOf(view.cursor) : null;
   switch (key) {
     case "j":
@@ -578,6 +723,12 @@ function handleKey(key) {
     case "2":
     case "b":
       return unit && unit.status !== "agree" && decide(unit.key, "b");
+    case "Enter": {
+      const agreed = confirmable(); // looked at again here: an earlier key may have decided it
+      return agreed && decide(agreed.key, "confirm");
+    }
+    case "n":
+      return openAdd();
     case "e":
       return unit && openEdit(unit.key);
     case "x":
@@ -595,15 +746,16 @@ function handleKey(key) {
 
 // Only the edit form's fields take typed text; the checkbox and the buttons leave the keys alone.
 const TEXT_ENTRY = "form.edit input, form.edit select, form.edit textarea";
-const KEYS = new Set(["j", "k", "1", "a", "2", "b", "e", "x", "u", "]", "["]);
+const KEYS = new Set(["j", "k", "1", "a", "2", "b", "e", "x", "u", "n", "]", "["]);
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!$("help").hidden) toggleHelp(false);
     else if (view.editing) closeEdit();
+    else if (view.adding) closeAdd();
     return;
   }
-  if (view.editing) return; // only Esc (above) and the form's own Ctrl+Enter act
+  if (formOpen()) return; // only Esc (above) and the form's own Ctrl+Enter act
   const typing = event.target.closest && event.target.closest(TEXT_ENTRY);
   if (event.ctrlKey && event.key === "Enter") {
     if (typing || !view.detail) return; // inside a form Ctrl+Enter saves the edit instead
@@ -617,7 +769,10 @@ document.addEventListener("keydown", (event) => {
     toggleHelp();
     return;
   }
-  if (!KEYS.has(event.key)) return;
+  if (event.key === "Enter") {
+    // Plain Enter only when it will confirm a unit: otherwise a focused button keeps its own Enter.
+    if (!$("help").hidden || !confirmable()) return;
+  } else if (!KEYS.has(event.key)) return;
   event.preventDefault();
   const key = event.key;
   enqueue(async () => handleKey(key)); // after any write still on its way: "1 1 1" hits three units
@@ -628,8 +783,14 @@ async function start() {
     $("help-list").append(el("dt", { text: keys }), el("dd", { text: what }));
   }
   $("help-button").addEventListener("click", () => toggleHelp());
+  $("add-unit-button").addEventListener("click", () => {
+    openAdd();
+  });
   $("help-close").addEventListener("click", () => toggleHelp(false));
-  $("done-button").addEventListener("click", () => enqueue(markDone));
+  $("done-button").addEventListener("click", () => {
+    enqueue(markDone);
+    focusPage();
+  });
   $("show-all").addEventListener("change", (event) => {
     view.showAll = event.target.checked;
     view.cursor = firstUndecided();
