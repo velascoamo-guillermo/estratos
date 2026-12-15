@@ -1185,7 +1185,8 @@ def test_no_decision_key_runs_while_the_edit_form_is_open() -> None:
     # a smoke guard only: the behaviour is shown by the headless-browser run in the PR
     assert "if (formOpen()) return;" in js  # in the key handler, before any shortcut
     assert 'if (formOpen() || !$("help").hidden) return;' in js  # focusPage leaves the form
-    assert "return view.editing !== null || view.adding;" in js  # the add form counts as a form
+    # the add form and the place panel's text boxes count as forms
+    assert "return view.editing !== null || view.adding || placePanel.typing();" in js
 
 
 def test_page_jump_makes_a_fresh_viewer_instead_of_navigating_a_live_one() -> None:
