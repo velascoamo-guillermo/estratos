@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from estratos import cli
-from estratos.keycheck import ReportState, load_key_reports
+from estratos.keycheck import FULL_CHECK_SEED, ReportState, choose_full_check, load_key_reports
 from estratos.keycheck_server import (
     STATIC_FILES,
     KeyCheckServer,
@@ -94,6 +94,7 @@ def _start(tmp: Path) -> Iterator[Env]:
         drafts=drafts,
         split=split,
         state=tmp / "check" / "state.json",
+        full_check=tmp / "kept" / "full-check.json",
         key_out=tmp / "key.json",
         log_out=tmp / "decisions.json",
         port=0,
@@ -258,7 +259,7 @@ def test_reports_list(env: Env) -> None:
     reports = load_key_reports(
         env.tmp / "split.json",
         env.tmp / "drafts",
-        json.loads((env.tmp / "check" / "full-check.json").read_text())["handles"],
+        json.loads((env.tmp / "kept" / "full-check.json").read_text())["handles"],
     )
     assert [r["handle"] for r in body] == HANDLES
     assert [r["index"] for r in body] == [0, 1, 2]
@@ -321,8 +322,8 @@ def test_only_full_check_json_is_written(env: Env) -> None:
     env.client.get("/api/reports")
     env.client.get("/api/reports/0")
     env.client.get("/pdf/0/0")
-    written = sorted(p.name for p in (env.tmp / "check").iterdir())
-    assert written == ["full-check.json"]
+    assert sorted(p.name for p in (env.tmp / "kept").iterdir()) == ["full-check.json"]
+    assert not (env.tmp / "check").exists()  # the state file's folder is not touched
     assert not (env.tmp / "key.json").exists() and not (env.tmp / "decisions.json").exists()
 
 
@@ -338,6 +339,7 @@ def test_make_server_names_what_is_missing(tmp_path: Path) -> None:
             drafts=drafts,
             split=split,
             state=tmp_path / "s" / "state.json",
+            full_check=tmp_path / "s" / "full-check.json",
             key_out=tmp_path / "k.json",
             log_out=tmp_path / "d.json",
             port=0,
@@ -359,6 +361,7 @@ def _args(tmp: Path, db: Path, split: Path, drafts: Path) -> list[str]:
         "--split", str(split),
         "--drafts", str(drafts),
         "--state", str(tmp / "check" / "state.json"),
+        "--full-check", str(tmp / "kept" / "full-check.json"),
         "--key-out", str(tmp / "key.json"),
         "--log-out", str(tmp / "decisions.json"),
         "--port", "0",
@@ -407,3 +410,104 @@ def test_cli_prints_url_and_stops_cleanly_on_ctrl_c(
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:")
+
+
+# ---------------------------------------------------------------- fix cycle 1
+
+
+def test_full_check_path_is_explicit_and_defaults_to_the_repo() -> None:
+    import inspect
+
+    default = inspect.signature(cli.key_check).parameters["full_check"].default
+    assert default == Path("eval/key/full-check.json")
+
+
+def test_full_check_seed_is_pinned() -> None:
+    assert FULL_CHECK_SEED == 29
+    handles = [f"h/{i}" for i in range(30)]
+    assert choose_full_check(handles, FULL_CHECK_SEED) == [
+        "h/10", "h/17", "h/19", "h/2", "h/23", "h/24", "h/26", "h/6", "h/7", "h/8",
+    ]  # fmt: skip
+
+
+def test_post_needs_an_own_host(env: Env) -> None:
+    for host in ("evil.example", f"evil.example:{env.port}", "127.0.0.1"):
+        response = env.client.post("/api/reports", json={}, headers={"Host": host})
+        assert response.status_code == 403, host
+    conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=5)
+    try:  # no Host header at all
+        conn.putrequest("POST", "/api/reports", skip_host=True)
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "2")
+        conn.endheaders(b"{}")
+        assert conn.getresponse().status == 403
+    finally:
+        conn.close()
+
+
+def test_security_headers_on_every_kind_of_response(env: Env) -> None:
+    for path in ("/", "/app.js", "/api/reports", "/pdf/0/0", "/nothing"):
+        headers = env.client.get(path).headers
+        assert headers["x-content-type-options"] == "nosniff", path
+        assert headers["cache-control"] == "no-store", path
+    csp = env.client.get("/").headers["content-security-policy"]
+    assert "default-src 'self'" in csp and "frame-src 'self'" in csp
+    assert "content-security-policy" not in env.client.get("/app.js").headers
+
+
+def test_pdf_ignores_a_path_in_the_query_string(env: Env) -> None:
+    for query in (f"?file={env.outside}", "?path=../outside.pdf", f"?nonce={env.outside}"):
+        response = env.client.get("/pdf/0/0" + query)
+        assert response.content == PDF_BYTES
+    assert env.client.get(f"/pdf/0/9?file={env.outside}").status_code == 404
+
+
+BAD_STATE_VALUE = "valor-secreto-del-estado"
+
+
+def test_a_corrupt_state_file_gives_a_json_error_and_a_quiet_stderr(
+    env: Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    state = env.tmp / "check" / "state.json"
+    state.parent.mkdir(exist_ok=True)
+    state.write_text(json.dumps({"version": 1, "reports": {"9/1": {"done": BAD_STATE_VALUE}}}))
+    for path in ("/api/reports", "/api/reports/0"):
+        response = env.client.get(path)
+        assert response.status_code == 500
+        assert response.headers["content-type"] == "application/json"
+        message = response.json()["error"]
+        assert str(env.tmp) not in message and BAD_STATE_VALUE not in message
+    err = capfd.readouterr().err
+    assert str(env.tmp) not in err and BAD_STATE_VALUE not in err
+    assert "Traceback" not in err and len(err.splitlines()) <= 2
+    assert env.client.get("/").status_code == 200  # the server keeps going
+
+
+def test_an_unexpected_handler_error_prints_one_line_only(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_args: object) -> None:
+        raise RuntimeError(BAD_STATE_VALUE)
+
+    monkeypatch.setattr("estratos.keycheck_server._summary", boom)
+    response = env.client.get("/api/reports")
+    assert response.status_code == 500
+    err = capfd.readouterr().err
+    assert BAD_STATE_VALUE not in err and "Traceback" not in err and len(err.splitlines()) <= 2
+
+
+def test_an_empty_split_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupt(self: KeyCheckServer, poll_interval: float = 0.5) -> None:
+        raise KeyboardInterrupt  # so that a server that did start would not hang the test
+
+    monkeypatch.setattr(KeyCheckServer, "serve_forever", interrupt)
+    db, split, drafts = _build_inputs(tmp_path)
+    split.write_text(json.dumps({"province": PROVINCE, "dev": [], "heldout": []}))
+    result = runner.invoke(cli.app, _args(tmp_path, db, split, drafts))
+    assert result.exit_code == 1
+    assert "no reports" in result.output
+
+
+def test_the_page_opens_the_first_listed_file_not_position_zero() -> None:
+    js = (resources.files("estratos") / "keycheck_static" / "app.js").read_text()
+    assert "files[0].n" in js

@@ -315,6 +315,9 @@ def key_check(
     state: Annotated[Path, typer.Option(help="Working state file.")] = Path(
         "data/key-check/state.json"
     ),
+    full_check: Annotated[
+        Path, typer.Option(help="The kept full-check draw (created once, then kept in the repo).")
+    ] = Path("eval/key/full-check.json"),
     key_out: Annotated[Path, typer.Option(help="Where the finished key is written.")] = Path(
         "eval/key/key.json"
     ),
@@ -326,13 +329,17 @@ def key_check(
         bool, typer.Option("--no-browser", help="Do not open a browser.")
     ] = False,
 ) -> None:
-    """Check the answer key in a local page: the PDF beside the two drafts. Local only."""
+    """Check the answer key in a local page: the PDF beside the two drafts. Local only.
+
+    The page is checked in Chrome; Firefox and Safari are unchecked.
+    """
     try:
         server = make_server(
             db=db,
             drafts=drafts,
             split=split,
             state=state,
+            full_check=full_check,
             key_out=key_out,
             log_out=log_out,
             port=port,

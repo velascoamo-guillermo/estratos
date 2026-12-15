@@ -10,6 +10,7 @@ dependencies (fpdf2) and the repository checkout (it reuses the synthetic test r
 
 import argparse
 import json
+import signal
 import sys
 import tempfile
 import webbrowser
@@ -29,7 +30,7 @@ PROVINCE = "Provincia Inventada"
 HANDLES = ["demo/1", "demo/2", "demo/3"]
 
 
-def _pdf(path: Path, title: str, pages: int = 3) -> None:
+def _pdf(path: Path, title: str, pages: int = 4) -> None:
     pdf = FPDF()
     pdf.set_font("Helvetica", size=16)
     for n in range(1, pages + 1):
@@ -68,6 +69,11 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
+
+    def _stop(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt  # SIGTERM stops like Ctrl-C, so the temp folder is removed
+
+    signal.signal(signal.SIGTERM, _stop)
     with tempfile.TemporaryDirectory(prefix="key-check-demo-") as tmp_name:
         tmp = Path(tmp_name)
         _drafts(tmp / "drafts")
@@ -99,6 +105,7 @@ def main() -> None:
             drafts=tmp / "drafts",
             split=split,
             state=tmp / "check" / "state.json",
+            full_check=tmp / "full-check.json",
             key_out=tmp / "key.json",
             log_out=tmp / "decisions.json",
             port=args.port,

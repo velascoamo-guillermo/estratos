@@ -190,8 +190,8 @@ function renderList() {
 
 async function openReport(index) {
   view.index = index;
-  view.file = 0;
   view.detail = await getJson("/api/reports/" + index);
+  view.file = view.detail.files.length > 0 ? view.detail.files[0].n : 0;
   $("title").textContent = view.detail.handle;
   renderList();
   renderSummary();

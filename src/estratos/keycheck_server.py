@@ -9,6 +9,7 @@ Logs and errors carry handles, field names and unit keys only.
 import json
 import re
 import sqlite3
+import sys
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -108,6 +109,11 @@ class KeyCheckServer(ThreadingHTTPServer):
         super().__init__((HOST, port), _Handler)
         self.source = source
 
+    def handle_error(self, request: object, client_address: object) -> None:
+        """One short line, never a traceback: tracebacks carry paths and values."""
+        exc = sys.exc_info()[1]
+        print(f"request failed: {type(exc).__name__}", file=sys.stderr)
+
     @property
     def port(self) -> int:
         return self.server_address[1]
@@ -123,13 +129,14 @@ def make_server(
     drafts: Path,
     split: Path,
     state: Path,
+    full_check: Path,
     key_out: Path,
     log_out: Path,
     port: int,
 ) -> KeyCheckServer:
     """Check the inputs, store the full-check list if it is absent, and bind the server.
 
-    The only file this writes is `full-check.json` beside the state file.
+    The only file this writes is `full_check` (the kept full-check draw), and only when absent.
     """
     if not db.is_file():
         raise ServerSetupError("the database is missing: run harvest and fetch-pdfs first")
@@ -138,8 +145,10 @@ def make_server(
     if not drafts.is_dir():
         raise ServerSetupError("the drafts folder is missing")
     handles = load_split(split)
+    if not handles:
+        raise ServerSetupError("the split lists no reports")
     province, dev = _split_meta(split)
-    stored = ensure_full_check(state.parent / "full-check.json", handles, FULL_CHECK_SEED)
+    stored = ensure_full_check(full_check, handles, FULL_CHECK_SEED)
     reports = load_key_reports(split, drafts, stored)
     source = _Source(reports, dev, _local_pdfs(db, province), state, key_out, log_out)
     return KeyCheckServer(port, source)
@@ -227,6 +236,17 @@ class _Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ routes
 
     def do_GET(self) -> None:
+        try:
+            self._get()
+        except Exception as exc:  # noqa: BLE001 - any failure becomes one short line and a 500
+            # The message of the error is not sent: it may name a path or a value.
+            print(f"request failed: {type(exc).__name__}", file=sys.stderr)
+            body = json.dumps(
+                {"error": "the request failed: the state file or a report could not be read"}
+            ).encode()
+            self._reply(HTTPStatus.INTERNAL_SERVER_ERROR, body, "application/json")
+
+    def _get(self) -> None:
         if not self._host_ok():
             return
         path = urlsplit(self.path).path  # the query (the iframe nonce) is ignored
