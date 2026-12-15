@@ -28,15 +28,20 @@
       </section>
       <section id="detail">
         <h2 id="title"></h2>
+        <span id="mode-badge" class="mode"></span>
         <div id="summary"></div>
         <div id="toolbar">
           <label><input id="show-all" type="checkbox" /> show agreeing units</label>
+          <button id="add-unit-button" type="button" hidden title="Add a unit both drafts missed (n)">
+            Add a missed unit
+          </button>
           <button id="done-button" type="button" title="Mark this report done (Ctrl+Enter)">
             Mark report done
           </button>
         </div>
         <div id="pending-note"></div>
         <div id="message" role="alert"></div>
+        <div id="add-box"></div>
         <div id="table"></div>
       </section>
     </div>

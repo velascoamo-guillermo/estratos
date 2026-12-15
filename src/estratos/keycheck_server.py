@@ -1,6 +1,7 @@
 """The key-check server: a local page over the checking session rules.
 
-Reading is open to the page; writing is two routes (a decision, a report done), each behind
+Reading is open to the page; writing is three routes (a decision, a unit the drafts both
+missed, a report done), each behind
 the Host, Content-Type and Origin checks, and each one read-modify-write under one lock.
 It binds to 127.0.0.1 only, refuses any Host that is not itself, serves a fixed list of
 static files, and serves a PDF only from the list the database gave for a split handle.
@@ -30,8 +31,10 @@ from estratos.keycheck import (
     DecisionError,
     KeyCheckError,
     KeyReport,
+    NewUnit,
     ReportState,
     SplitError,
+    add_unit,
     clear_decision,
     ensure_full_check,
     load_key_reports,
@@ -41,6 +44,7 @@ from estratos.keycheck import (
     pending,
     progress,
     record_decision,
+    remove_unit,
     save_state,
     shared_error_stats,
     with_hand_marker,
@@ -61,9 +65,9 @@ STATIC_FILES: dict[str, tuple[str, str]] = {
 
 _PDF = re.compile(r"/pdf/([0-9]{1,6})/([0-9]{1,6})")
 _REPORT = re.compile(r"/api/reports/([0-9]{1,6})")
-_WRITE = re.compile(r"/api/reports/([0-9]{1,6})/(decisions|done)")
+_WRITE = re.compile(r"/api/reports/([0-9]{1,6})/(decisions|done|units)")
 MAX_BODY = 64 * 1024
-_ACTIONS: frozenset[str] = frozenset({"a", "b", "edit", "drop", "confirm", "clear"})
+_ACTIONS: frozenset[str] = frozenset({"a", "b", "edit", "drop", "confirm", "clear", "remove"})
 _FAILED = "the request failed: the state file or a report could not be read or written"
 
 _PAGE_CSP = (
@@ -361,6 +365,8 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._body()
             if match.group(2) == "decisions":
                 self._decide(index, body)
+            elif match.group(2) == "units":
+                self._add_unit(index, body)
             else:
                 self._done(index)
         except _Refused as refused:
@@ -410,9 +416,33 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 if action == "clear":
                     clear_decision(state, report, key)
+                elif action == "remove":
+                    remove_unit(state, report, key)
                 else:
                     value = with_hand_marker(edited) if action == "edit" else None
                     record_decision(state, report, key, cast(Action, action), value)
+            except (DecisionError, AssembleError) as exc:
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
+                return
+            save_state(source.state_path, state)
+            if was_done:  # the report is open again: the key must not keep it
+                write_outputs(source.reports, state, source.key_out, source.log_out)
+            detail = _detail(source, index, state)
+        self._json(detail)
+
+    def _add_unit(self, index: int, body: JsonValue) -> None:
+        """A unit neither draft has; every rule (mode, key, validation) is `add_unit`'s."""
+        source = self.server.source
+        report = source.reports[index]
+        key = body.get("key") if isinstance(body, dict) else None
+        if not isinstance(body, dict) or not isinstance(key, str) or "value" not in body:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the request needs a key and a value")
+            return
+        with self.server.write_lock:
+            state = load_state(source.state_path)
+            was_done = state.reports.get(report.handle, ReportState()).done
+            try:
+                add_unit(state, report, NewUnit(key=key, value=with_hand_marker(body["value"])))
             except (DecisionError, AssembleError) as exc:
                 self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
                 return

@@ -3,7 +3,8 @@
     uv run python scripts/key_check_demo.py [--port 8765] [--no-browser]
 
 The pin and the catalogue choice (later tickets) are pre-set for every report, so that
-marking a report done can be tried by hand. Everything is built in a temporary folder that is removed on exit: a split of three
+marking a report done can be tried by hand. The first two reports are checked in full (every
+unit confirmed or corrected, a missed unit can be added); the third is a standard check. Everything is built in a temporary folder that is removed on exit: a split of three
 invented handles, two draft sets that agree on some fields and disagree on others, and
 small generated PDFs. Nothing here reads `data/` or any real report. It needs the dev
 dependencies (fpdf2) and the repository checkout (it reuses the synthetic test records).
@@ -102,6 +103,9 @@ def main() -> None:
                 _pdf(path, f"Demo report {i + 1} file {n + 1}")
                 store.set_pdf_status(handle, pdf.url, "ok", path)
         store.close()
+        (tmp / "full-check.json").write_text(
+            json.dumps({"seed": 29, "created": "2026-01-01T00:00:00+00:00", "handles": HANDLES[:2]})
+        )
         checks = CheckState()
         for handle in HANDLES:
             set_pin(checks, handle, Pin(lat=37.4, lon=-5.9))
