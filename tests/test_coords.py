@@ -2,7 +2,7 @@
 
 import pytest
 
-from estratos.coords import parse_position, utm_to_wgs84
+from estratos.coords import parse_position, read_position, utm_to_wgs84
 
 # Reference values: PROJ 9.8.1 (pyproj 3.8.0), transform EPSG:25830 -> EPSG:4258 (ETRS89 / UTM
 # zone 30N to ETRS89 geographic), with always_xy=True. Reproduce with:
@@ -127,3 +127,25 @@ def test_garbage_raises_and_names_the_accepted_formats(text: str) -> None:
     message = str(caught.value)
     assert "decimal degrees" in message and "UTM" in message
     assert "degree-minute-second" in message.lower() or "minute" in message.lower()
+
+
+@pytest.mark.parametrize("suffix", ["30S", "30 S", "30s", "30T", "30N", "30U", "zona 30S", "H30S"])
+def test_northern_band_letters_are_accepted_and_never_mean_south(suffix: str) -> None:
+    got = parse_position(f"343500 4196000 {suffix}")
+    assert got == pytest.approx(parse_position("343500 4196000 30"))
+    assert got[0] > 0  # "S" is latitude band S (32-40 N, Andalusia), not the southern hemisphere
+
+
+@pytest.mark.parametrize("suffix", ["30M", "30C", "30A", "30O", "30I", "30Z", "30NN"])
+def test_southern_or_unknown_band_letters_are_refused(suffix: str) -> None:
+    with pytest.raises(ValueError):
+        parse_position(f"343500 4196000 {suffix}")
+
+
+def test_the_zone_used_and_whether_it_was_typed_are_reported() -> None:
+    assumed = read_position("343500 4196000")
+    assert (assumed.zone, assumed.zone_assumed, assumed.from_utm) == (30, True, True)
+    typed = read_position("700000 4200000 29")
+    assert (typed.zone, typed.zone_assumed) == (29, False)
+    degrees = read_position("37.88, -4.78")
+    assert (degrees.zone, degrees.zone_assumed, degrees.from_utm) == (None, False, False)

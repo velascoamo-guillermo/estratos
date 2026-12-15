@@ -77,11 +77,15 @@ def utm_to_wgs84(easting: float, northing: float, zone: int) -> tuple[float, flo
     return math.degrees(lat), lon
 
 
+# After the zone: "N" is the northern-hemisphere mark, and P..X are the latitude bands north of
+# the equator ("S" is band S, 32-40 N, the band of Andalusia; "T" is 40-48 N). Neither means
+# south: the bands C..M (southern) and O are refused, because this reads the north only.
+_BAND = "[NPQRSTUVWX]"
 _NUM = r"[-+]?\d+(?:[.,]\d+)?"
 _SEP = r"(?:\s*;\s*|,\s*(?=[-+])|,\s+|\s+)"
 _POSITION = re.compile(
     rf"(?P<a>{_NUM}){_SEP}(?P<b>{_NUM})"
-    rf"(?:{_SEP}(?:(?:zone|zona|huso|z|h)\s*)?(?P<zone>\d{{2}})\s*[NT]?)?",
+    rf"(?:{_SEP}(?:(?:zone|zona|huso|z|h)\s*)?(?P<zone>\d{{2}})\s*{_BAND}?)?",
     re.IGNORECASE,
 )
 
@@ -91,6 +95,8 @@ class Position:
     lat: float
     lon: float
     from_utm: bool  # the point was converted, so its datum was assumed (`DATUM_NOTE`)
+    zone: int | None = None  # the UTM zone used (None for degrees)
+    zone_assumed: bool = False  # no zone was typed: `DEFAULT_ZONE` was used
 
 
 def parse_position(text: str) -> tuple[float, float]:
@@ -114,6 +120,6 @@ def read_position(text: str) -> Position:
         if zone not in PARSE_ZONES:
             raise ValueError(f"UTM zone {zone} is not one of {PARSE_ZONES}")
         lat, lon = utm_to_wgs84(first, second, zone)
-        return Position(lat, lon, from_utm=True)
+        return Position(lat, lon, from_utm=True, zone=zone, zone_assumed=zone_text is None)
     except ValueError as exc:
         raise ValueError(f"{exc}; {FORMATS}") from exc

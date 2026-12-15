@@ -1677,7 +1677,9 @@ def _parse(env: Env, text: object, **kw: object) -> httpx.Response:
 def test_parse_position_reads_decimal_degrees_without_a_datum_note(env: Env) -> None:
     response = _parse(env, "37,88 -4,78")
     assert response.status_code == 200
-    assert response.json() == {"lat": 37.88, "lon": -4.78, "datum": None}
+    assert response.json() == {
+        "lat": 37.88, "lon": -4.78, "datum": None, "zone": None, "zone_assumed": False,
+    }  # fmt: skip
 
 
 def test_parse_position_converts_utm_and_labels_the_datum(env: Env) -> None:
@@ -1685,6 +1687,14 @@ def test_parse_position_converts_utm_and_labels_the_datum(env: Env) -> None:
     assert body["lat"] == pytest.approx(37.898076, abs=1e-5)
     assert body["lon"] == pytest.approx(-4.779983, abs=1e-5)
     assert body["datum"] == "ETRS89 assumed"
+    assert body["zone"] == 30 and body["zone_assumed"] is False
+
+
+def test_parse_position_says_when_the_zone_was_assumed(env: Env) -> None:
+    body = _parse(env, "343500 4196000").json()
+    assert body["zone"] == 30 and body["zone_assumed"] is True
+    other = _parse(env, "700000 4200000 29S").json()
+    assert other["zone"] == 29 and other["zone_assumed"] is False and other["lat"] > 0
 
 
 @pytest.mark.parametrize(

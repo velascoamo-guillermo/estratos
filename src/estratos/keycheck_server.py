@@ -664,6 +664,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "lat": position.lat,
                 "lon": position.lon,
                 "datum": DATUM_NOTE if position.from_utm else None,
+                "zone": position.zone,
+                "zone_assumed": position.zone_assumed,
             }
         )
 
