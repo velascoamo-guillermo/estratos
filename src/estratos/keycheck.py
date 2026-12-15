@@ -42,6 +42,7 @@ from estratos.record import ExcavationRecord
 Action = Literal["a", "b", "edit", "drop", "confirm"]
 FULL_CHECK_SIZE = 10
 FULL_CHECK_SEED = 29  # the one seed that draws the full-check reports; never change it
+HAND_CHECKED_QUOTE = "checked by hand"  # stored when an edit leaves its quote blank
 
 _CHOICE: dict[str, Choice] = {"a": "a", "b": "b", "edit": "edited", "drop": "drop", "confirm": "a"}
 _TABLE: dict[Status, dict[str, DraftError]] = {
@@ -313,6 +314,17 @@ def record_decision(
     _entry(state, report.handle).decisions[key] = decision
 
 
+def with_hand_marker(edited: JsonValue) -> JsonValue:
+    """An edited value whose blank quotes hold the fixed marker; the input is not changed."""
+    if isinstance(edited, list):
+        return [with_hand_marker(item) for item in edited]
+    if isinstance(edited, dict):
+        quote = edited.get("quote", "")
+        blank = quote is None or (isinstance(quote, str) and not quote.strip())
+        return {**edited, "quote": HAND_CHECKED_QUOTE} if blank else dict(edited)
+    return edited
+
+
 def add_unit(state: CheckState, report: KeyReport, unit: NewUnit) -> None:
     """Record a structure, period or find that neither draft has (a shared miss)."""
     if not report.full_check:
@@ -469,3 +481,21 @@ def shared_error_stats(reports: Sequence[KeyReport], state: CheckState) -> Share
         comparisons.append(r.comparison.model_copy(update={"diffs": [*r.comparison.diffs, *extra]}))
         decisions[r.handle] = list(rs.decisions.values())
     return shared_error_rate(comparisons, decisions, {r.handle for r in counted})
+
+
+class Progress(BaseModel):
+    reports_done: int
+    reports_total: int
+    full_check_done: int
+    full_check_total: int
+
+
+def progress(reports: Sequence[KeyReport], state: CheckState) -> Progress:
+    """How many reports are done, overall and among the full-check ones."""
+    full = [r for r in reports if r.full_check]
+    return Progress(
+        reports_done=sum(1 for r in reports if _is_done(state, r)),
+        reports_total=len(reports),
+        full_check_done=sum(1 for r in full if _is_done(state, r)),
+        full_check_total=len(full),
+    )

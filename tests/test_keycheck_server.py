@@ -696,7 +696,8 @@ def test_stats_after_one_shared_error(env: Env) -> None:
     }
     _resolve_all(env, 0)
     detail = env.client.get("/api/reports/0").json()
-    agree = next(d["key"] for d in detail["diffs"] if d["status"] == "agree")
+    agree = "fieldwork_years"  # the drafts agree on it and it is optional
+    assert any(d["key"] == agree and d["status"] == "agree" for d in detail["diffs"])
     _decide(env, 0, agree, "drop")  # the drafts agreed and both were wrong
     _pin_and_catalogue(env, "9/1")
     assert env.client.post("/api/reports/0/done", json={}).status_code == 200
@@ -842,8 +843,8 @@ def _stats_args(env: Env) -> list[str]:
 def test_key_stats_prints_counts_only(env: Env) -> None:
     _resolve_all(env, 0, edit_municipality=True)
     detail = env.client.get("/api/reports/0").json()
-    agree = next(d["key"] for d in detail["diffs"] if d["status"] == "agree")
-    _decide(env, 0, agree, "drop")
+    assert any(d["key"] == "fieldwork_years" for d in detail["diffs"])
+    _decide(env, 0, "fieldwork_years", "drop")
     _pin_and_catalogue(env, "9/1")
     env.client.post("/api/reports/0/done", json={})
     api = env.client.get("/api/stats").json()
