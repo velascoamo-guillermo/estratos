@@ -220,12 +220,16 @@ function moveActive(step) {
   paintResults();
 }
 
+// The box handles its own keys: they must not reach the page's key handler, which would read
+// the Enter that picked a result as "confirm this unit".
 function searchKey(event) {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
+    event.stopPropagation();
     moveActive(event.key === "ArrowDown" ? 1 : -1);
   } else if (event.key === "Enter") {
     event.preventDefault();
+    event.stopPropagation();
     if (place.active >= 0) chooseItem(place.results[place.active]);
     else runSearch();
   }
@@ -337,6 +341,7 @@ function startPlacePanel() {
   placeEl("goto").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       goTo();
     }
   });
