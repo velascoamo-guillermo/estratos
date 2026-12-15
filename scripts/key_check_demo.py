@@ -2,7 +2,8 @@
 
     uv run python scripts/key_check_demo.py [--port 8765] [--no-browser]
 
-Everything is built in a temporary folder that is removed on exit: a split of three
+The pin and the catalogue choice (later tickets) are pre-set for every report, so that
+marking a report done can be tried by hand. Everything is built in a temporary folder that is removed on exit: a split of three
 invented handles, two draft sets that agree on some fields and disagree on others, and
 small generated PDFs. Nothing here reads `data/` or any real report. It needs the dev
 dependencies (fpdf2) and the repository checkout (it reuses the synthetic test records).
@@ -21,6 +22,7 @@ from fpdf import FPDF
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
+from estratos.keycheck import CatalogueChoice, CheckState, Pin, save_state, set_catalogue, set_pin
 from estratos.keycheck_server import make_server
 from estratos.models import PdfFile, Report
 from estratos.store import Store
@@ -100,6 +102,11 @@ def main() -> None:
                 _pdf(path, f"Demo report {i + 1} file {n + 1}")
                 store.set_pdf_status(handle, pdf.url, "ok", path)
         store.close()
+        checks = CheckState()
+        for handle in HANDLES:
+            set_pin(checks, handle, Pin(lat=37.4, lon=-5.9))
+            set_catalogue(checks, handle, CatalogueChoice(iaph_id=None))
+        save_state(tmp / "check" / "state.json", checks)
         server = make_server(
             db=db,
             drafts=tmp / "drafts",

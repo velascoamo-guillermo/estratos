@@ -12,11 +12,17 @@ import typer
 from estratos.fetch import download_pdf
 from estratos.iaph import IaphCatalogue, IaphItem, IaphSyncError, sync_iaph
 from estratos.keycheck import (
+    FULL_CHECK_SEED,
     DraftFileError,
     KeyCheckError,
     SplitError,
+    ensure_full_check,
     load_draft_pair,
+    load_key_reports,
     load_split,
+    load_state,
+    progress,
+    shared_error_stats,
 )
 from estratos.keycheck_server import make_server
 from estratos.keymerge import (
@@ -357,6 +363,52 @@ def key_check(
             typer.echo("Stopped.")
     finally:
         server.server_close()
+
+
+@app.command("key-stats")
+def key_stats(
+    drafts: Annotated[Path, typer.Option(help="Folder with the a/ and b/ drafts.")] = Path(
+        "data/key-drafts"
+    ),
+    split: Annotated[Path, typer.Option(help="Answer-key split JSON.")] = Path(
+        "eval/key/split.json"
+    ),
+    state: Annotated[Path, typer.Option(help="Working state file.")] = Path(
+        "data/key-check/state.json"
+    ),
+    full_check: Annotated[Path, typer.Option(help="The kept full-check draw.")] = Path(
+        "eval/key/full-check.json"
+    ),
+) -> None:
+    """Print the shared-error rate of the answer key as counts. Never prints a value."""
+    try:
+        if not full_check.is_file():
+            raise KeyCheckError("the full-check list is missing: run key-check once first")
+        stored = ensure_full_check(full_check, load_split(split), FULL_CHECK_SEED)
+        reports = load_key_reports(split, drafts, stored)
+        checks = load_state(state)
+    except (KeyCheckError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    stats = shared_error_stats(reports, checks)
+    done = progress(reports, checks)
+    typer.echo(f"reports done  {done.reports_done}/{done.reports_total}")
+    typer.echo(f"full check done  {done.full_check_done}/{done.full_check_total}")
+    typer.echo(f"units  {stats.units}")
+    typer.echo(f"agreed  {stats.agreed}")
+    typer.echo(f"shared errors  {stats.shared_errors}")
+    typer.echo(f"rate  {100 * stats.rate:.1f}%")
+    typer.echo(f"threshold  {100 * stats.threshold:.1f}%")
+    if stats.agreed == 0:
+        typer.echo("trust  no data yet")
+    elif stats.trusted:
+        typer.echo("trust  trusted")
+    else:
+        typer.echo("trust  not trusted: re-check the other reports")
+    typer.echo("group  units  agreed  shared errors  rate")
+    for group in GROUPS:
+        g = stats.by_group[group]
+        typer.echo(f"{group}  {g.units}  {g.agreed}  {g.shared_errors}  {100 * g.rate:.1f}%")
 
 
 @app.command("iaph-sync")
