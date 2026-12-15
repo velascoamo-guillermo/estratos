@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Estratos key check</title>
+    <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
@@ -29,6 +30,47 @@
       <section id="detail">
         <h2 id="title"></h2>
         <span id="mode-badge" class="mode"></span>
+        <section id="place" aria-label="Location and catalogue">
+          <div id="map-box">
+            <div id="map-frame">
+              <div id="map"></div>
+              <div id="crosshair" aria-hidden="true"></div>
+            </div>
+            <div id="map-side">
+              <div id="hints"></div>
+              <div id="goto-row">
+                <label for="goto">Go to</label>
+                <input id="goto" type="text" autocomplete="off" spellcheck="false"
+                  placeholder="37.88, -4.78 or 343500 4196000 30" />
+                <button id="goto-button" type="button" title="Move the map (g to type)">Go</button>
+              </div>
+              <div id="goto-note"></div>
+              <div id="pin-row">
+                <span id="pin-status"></span>
+                <button id="pin-centre" type="button" title="Place the pin at the map centre (p)">
+                  Pin at centre (p)
+                </button>
+                <button id="pin-save" type="button" title="Save the placed pin (s)" disabled>
+                  Save pin (s)
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="catalogue-box">
+            <div id="catalogue-saved"></div>
+            <div id="printed-url"></div>
+            <div id="cat-row">
+              <label for="cat-q">Catalogue</label>
+              <input id="cat-q" type="text" autocomplete="off" spellcheck="false" placeholder="site name" />
+              <input id="cat-town" type="text" autocomplete="off" spellcheck="false" placeholder="municipality" />
+              <button id="cat-none" type="button" title="Confirm there is no catalogue item (0)">
+                No catalogue item (0)
+              </button>
+            </div>
+            <div id="cat-note"></div>
+            <ul id="cat-results" role="listbox" aria-label="Catalogue results"></ul>
+          </div>
+        </section>
         <div id="summary"></div>
         <div id="toolbar">
           <label><input id="show-all" type="checkbox" /> show agreeing units</label>
@@ -50,6 +92,8 @@
       <dl id="help-list"></dl>
       <button id="help-close" type="button">Close (Esc)</button>
     </div>
+    <script src="/vendor/leaflet/leaflet.js"></script>
+    <script src="/map.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

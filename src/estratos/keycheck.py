@@ -6,6 +6,7 @@ values or quotes.
 """
 
 import json
+import math
 import random
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -259,6 +260,35 @@ def _entry(state: CheckState, handle: str) -> ReportState:
 
 def set_pin(state: CheckState, handle: str, pin: Pin) -> None:
     _entry(state, handle).pin = pin
+
+
+# A pin outside this box (Andalusia and a margin) is a typo: swapped or unsigned numbers, UTM
+# typed as degrees. The reports are all Andalusian, so such a pin is refused, not saved.
+PIN_LAT_RANGE = (35.7, 39.0)
+PIN_LON_RANGE = (-7.8, -1.2)
+PIN_DECIMALS = 6  # about 0.1 m
+
+
+def place_pin(state: CheckState, handle: str, lat: object, lon: object) -> Pin:
+    """Save a map pin the checker placed; only finite numbers inside the Andalusian box pass."""
+    numbers: list[float] = []
+    for value in (lat, lon):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise DecisionError("the pin needs a numeric latitude and longitude")
+        if not math.isfinite(value):
+            raise DecisionError("the pin needs a finite latitude and longitude")
+        numbers.append(round(float(value), PIN_DECIMALS))
+    lat_ok = PIN_LAT_RANGE[0] <= numbers[0] <= PIN_LAT_RANGE[1]
+    lon_ok = PIN_LON_RANGE[0] <= numbers[1] <= PIN_LON_RANGE[1]
+    if not (lat_ok and lon_ok):
+        raise DecisionError(
+            "the pin is outside Andalusia (latitude "
+            f"{PIN_LAT_RANGE[0]} to {PIN_LAT_RANGE[1]}, longitude "
+            f"{PIN_LON_RANGE[0]} to {PIN_LON_RANGE[1]}): check the order and the signs"
+        )
+    pin = Pin(lat=numbers[0], lon=numbers[1])
+    set_pin(state, handle, pin)
+    return pin
 
 
 def set_catalogue(state: CheckState, handle: str, choice: CatalogueChoice) -> None:

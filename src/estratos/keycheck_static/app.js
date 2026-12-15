@@ -99,7 +99,7 @@ function showPage(page) {
 // Keys are read on the page itself: take the focus back from a checkbox, a button, a closed
 // form or a viewer.
 function formOpen() {
-  return view.editing !== null || view.adding;
+  return view.editing !== null || view.adding || placePanel.typing();
 }
 
 function focusPage() {
@@ -253,7 +253,7 @@ function addedTable(units) {
   for (const decision of units) {
     const unit = el("td", { class: "unit" }, document.createTextNode(keyText(decision.key)));
     const remove = el("button", { type: "button", onclick: () => enqueue(() => removeAdded(decision.key)) });
-    remove.append(el("kbd", { text: "-" }), document.createTextNode("remove"));
+    remove.append(document.createTextNode("remove"));
     unit.append(el("div", { class: "actions" }, remove));
     body.append(el("tr", { class: "added-row" }, unit, payloadCell(decision.edited)));
   }
@@ -545,7 +545,13 @@ function decide(key, action) {
   return send(key, action);
 }
 
+const DRAFT_NOTE = "Draft pin not saved: press s, or Esc to discard.";
+
 async function markDone() {
+  if (placePanel.unsaved()) {
+    setMessage(DRAFT_NOTE); // done would use the old saved pin: say so instead
+    return;
+  }
   setMessage("");
   try {
     const detail = await postJson("/api/reports/" + view.index + "/done", {});
@@ -574,8 +580,8 @@ function renderSummary() {
   badge.textContent = d.full_check ? "check in full" : "standard check";
   badge.className = d.full_check ? "mode full" : "mode";
   const notes = {
-    pin: "pin (placed with the map: a later step)",
-    catalogue: "catalogue choice (a later step)",
+    pin: "pin (click the map, then save it with s)",
+    catalogue: "catalogue choice (pick an item, or 0 for none)",
   };
   const rest = d.pending.filter((k) => notes[k]).map((k) => notes[k]);
   $("pending-note").textContent = d.done || rest.length === 0 ? "" : "Still needed: " + rest.join(", ");
@@ -636,7 +642,7 @@ function renderList() {
   nav.replaceChildren();
   for (const r of view.reports) {
     const classes = [r.index === view.index ? "current" : "", r.done ? "done" : ""].join(" ").trim();
-    const button = el("button", { type: "button", class: classes, onclick: () => openReport(r.index) });
+    const button = el("button", { type: "button", class: classes, onclick: () => goToReport(r.index) });
     button.append(document.createTextNode((r.done ? "✓ " : "") + r.handle));
     button.append(el("span", { class: "tag", text: r.split }));
     if (r.full_check) button.append(el("span", { class: "tag full", text: "full" }));
@@ -655,6 +661,7 @@ function renderAll() {
   renderSummary();
   renderTable();
   renderAdd();
+  placePanel.render(view.detail);
 }
 
 async function openReport(index) {
@@ -674,10 +681,19 @@ async function openReport(index) {
   else $("pdf").removeAttribute("src");
 }
 
+// An unsaved draft pin is not dropped silently: the first try says so, a second one leaves.
+function goToReport(index) {
+  if (placePanel.blocksLeaving()) {
+    setMessage(DRAFT_NOTE);
+    return Promise.resolve();
+  }
+  return openReport(index);
+}
+
 function moveReport(step) {
   const next = view.index + step;
   if (next < 0 || next >= view.reports.length) return Promise.resolve();
-  return openReport(next);
+  return goToReport(next);
 }
 
 // ------------------------------------------------------------ keys
@@ -692,6 +708,11 @@ const SHORTCUTS = [
   ["x", "drop"],
   ["u", "undo the decision"],
   ["] / [", "next / previous report"],
+  ["p", "place the pin at the map centre (not saved yet)"],
+  ["s", "save the placed pin"],
+  ["g", "go to typed coordinates (decimal or UTM)"],
+  ["/", "search the catalogue (arrows, Enter)"],
+  ["0", "no catalogue item"],
   ["Ctrl+Enter", "mark the report done"],
   ["Esc", "close the form or this list"],
   ["?", "this list"],
@@ -740,19 +761,21 @@ function handleKey(key) {
     case "[":
       return moveReport(-1);
     default:
-      return undefined;
+      return placePanel.key(key);
   }
 }
 
 // Only the edit form's fields take typed text; the checkbox and the buttons leave the keys alone.
 const TEXT_ENTRY = "form.edit input, form.edit select, form.edit textarea";
-const KEYS = new Set(["j", "k", "1", "a", "2", "b", "e", "x", "u", "n", "]", "["]);
+const KEYS = new Set(["j", "k", "1", "a", "2", "b", "e", "x", "u", "n", "]", "[", "p", "s", "0", "/", "g"]);
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!$("help").hidden) toggleHelp(false);
     else if (view.editing) closeEdit();
     else if (view.adding) closeAdd();
+    else if (placePanel.typing()) placePanel.leave();
+    else if (placePanel.discard()) setMessage("");
     return;
   }
   if (formOpen()) return; // only Esc (above) and the form's own Ctrl+Enter act

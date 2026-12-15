@@ -1,0 +1,2 @@
+# Vendored files keep their original bytes: their sha256 is recorded in NOTICE.md.
+src/estratos/keycheck_static/vendor/** -text
