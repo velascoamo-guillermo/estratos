@@ -9,6 +9,7 @@ Degree-minute-second text is never guessed; it is entered by hand as decimal deg
 
 import math
 import re
+from dataclasses import dataclass
 
 # GRS80 (ETRS89's ellipsoid; WGS84 differs by less than a micrometre at this scale).
 _A = 6378137.0
@@ -45,6 +46,8 @@ MAX_EASTING = 900_000.0
 MAX_NORTHING = 10_000_000.0
 DEFAULT_ZONE = 30
 PARSE_ZONES = (29, 30, 31)  # the zones that cover Andalusia
+
+DATUM_NOTE = "ETRS89 assumed"  # the label shown beside a converted UTM point
 
 FORMATS = (
     "accepted formats: decimal degrees 'lat, lon' (for example 37.88, -4.78 or 37,88 -4,78), "
@@ -83,8 +86,21 @@ _POSITION = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class Position:
+    lat: float
+    lon: float
+    from_utm: bool  # the point was converted, so its datum was assumed (`DATUM_NOTE`)
+
+
 def parse_position(text: str) -> tuple[float, float]:
     """(lat, lon) from decimal degrees or UTM text; `ValueError` naming the accepted formats."""
+    position = read_position(text)
+    return position.lat, position.lon
+
+
+def read_position(text: str) -> Position:
+    """Like `parse_position`, and says whether the point was converted from UTM."""
     found = _POSITION.fullmatch(text.strip())
     if found is None:
         raise ValueError(f"cannot read a position; {FORMATS}")
@@ -93,10 +109,11 @@ def parse_position(text: str) -> tuple[float, float]:
     zone_text = found["zone"]
     try:
         if zone_text is None and abs(first) <= 90 and abs(second) <= 180:
-            return first, second
+            return Position(first, second, from_utm=False)
         zone = int(zone_text) if zone_text is not None else DEFAULT_ZONE
         if zone not in PARSE_ZONES:
             raise ValueError(f"UTM zone {zone} is not one of {PARSE_ZONES}")
-        return utm_to_wgs84(first, second, zone)
+        lat, lon = utm_to_wgs84(first, second, zone)
+        return Position(lat, lon, from_utm=True)
     except ValueError as exc:
         raise ValueError(f"{exc}; {FORMATS}") from exc

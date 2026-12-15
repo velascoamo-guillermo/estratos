@@ -14,6 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from estratos import cli
+from estratos.iaph import ITEM_URL, IaphItem, fold
 from estratos.keycheck import (
     FULL_CHECK_SEED,
     CatalogueChoice,
@@ -98,7 +99,51 @@ def _build_inputs(tmp: Path) -> tuple[Path, Path, Path]:
     return db, split, drafts
 
 
-def _start(tmp: Path, full: list[str] | None = None) -> Iterator[Env]:
+def _item(item_id: str, name: str, municipality: str, kind: str = "Villa") -> IaphItem:
+    return IaphItem(
+        id=item_id,
+        name=name,
+        code=None,
+        province=PROVINCE,
+        municipality=municipality,
+        type=kind,
+        url=ITEM_URL.format(id=item_id),
+    )
+
+
+class FakeCatalogue:
+    """A made-up catalogue: the same `search` and `get` as the real one, nothing synced."""
+
+    def __init__(self) -> None:
+        self.items = [
+            _item("100", "Villa Inventada", "Villanueva"),
+            _item("101", "Villa Imaginaria", "Villanueva"),
+            _item("102", "Cortijo Ficticio", "Pueblo Nuevo", "Cortijo"),
+            _item("103", "Villa Inventada Menor", "Pueblo Nuevo"),
+        ]
+        self.searches: list[tuple[str, str | None]] = []
+
+    def search(
+        self, name: str, municipality: str | None = None, *, limit: int = 50
+    ) -> list[IaphItem]:
+        self.searches.append((name, municipality))
+        words = fold(name).split()
+        town = fold(municipality) if municipality else None
+        found = [
+            i
+            for i in self.items
+            if all(w in fold(i.name) for w in words)
+            and (town is None or town == fold(i.municipality or ""))
+        ]
+        return found[:limit]
+
+    def get(self, item_id: str) -> IaphItem | None:
+        return next((i for i in self.items if i.id == item_id), None)
+
+
+def _start(
+    tmp: Path, full: list[str] | None = None, catalogue: FakeCatalogue | None = None
+) -> Iterator[Env]:
     db, split, drafts = _build_inputs(tmp)
     if full is not None:  # a kept full-check list that covers only some of the reports
         (tmp / "kept").mkdir()
@@ -114,6 +159,7 @@ def _start(tmp: Path, full: list[str] | None = None) -> Iterator[Env]:
         key_out=tmp / "key.json",
         log_out=tmp / "decisions.json",
         port=0,
+        catalogue=catalogue,
     )
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
@@ -131,6 +177,12 @@ def _start(tmp: Path, full: list[str] | None = None) -> Iterator[Env]:
 
 @pytest.fixture
 def env(tmp_path: Path) -> Iterator[Env]:
+    yield from _start(tmp_path, catalogue=FakeCatalogue())
+
+
+@pytest.fixture
+def bare(tmp_path: Path) -> Iterator[Env]:
+    """No catalogue given and none synced into the db: the catalogue is not available."""
     yield from _start(tmp_path)
 
 
@@ -197,7 +249,7 @@ def test_post_with_own_origin_passes_the_checks(env: Env) -> None:
 
 
 def test_every_allowlisted_asset_loads_from_the_package(env: Env) -> None:
-    assert set(STATIC_FILES) == {"/", "/app.js", "/app.css"}
+    assert STATIC_FILES  # which paths are listed is pinned by the allowlist test below
     for url, (name, content_type) in STATIC_FILES.items():
         packaged = (resources.files("estratos") / "keycheck_static" / name).read_bytes()
         assert packaged
@@ -1104,7 +1156,7 @@ def _asset(name: str) -> str:
 def test_page_never_inserts_html_or_loads_remote_things() -> None:
     js, html, css = _asset("app.js"), _asset("index.html"), _asset("app.css")
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert banned not in js
+        assert banned not in js and banned not in _asset("map.js")
     for text in (js, html, css):
         assert "http://" not in text and "https://" not in text and "@import" not in text
 
@@ -1409,3 +1461,630 @@ def test_the_page_has_the_mode_badge_the_add_control_and_the_enter_and_add_keys(
     assert 'id="mode-badge"' in html and 'id="add-unit-button"' in html and 'id="add-box"' in html
     assert "/units" in js and '"Enter"' in js and '"n"' in js
     assert "formKey" in js  # a plain Enter never submits a form; Esc and Ctrl+Enter do
+
+
+# ---------------------------------------------------------------- carried over from reviews
+
+
+def test_a_blank_quote_on_an_added_unit_is_stored_as_the_fixed_marker(env: Env) -> None:
+    for blank in ("   ", None, ""):
+        response = _add(env, 0, KILN_KEY, _kiln(quote=blank))
+        assert response.status_code == 200, blank
+        stored = response.json()["decisions"][KILN_KEY]["edited"]
+        assert stored["quote"] == "checked by hand" and stored["description"] == SECRET_DESCRIPTION
+        assert env.client.post(
+            "/api/reports/0/decisions", json={"key": KILN_KEY, "action": "remove"}
+        ).status_code == 200  # fmt: skip
+    kept = _add(env, 0, KILN_KEY, _kiln(quote="texto del informe"))
+    assert kept.json()["decisions"][KILN_KEY]["edited"]["quote"] == "texto del informe"
+
+
+def test_a_deeply_nested_unit_value_is_a_client_error(
+    env: Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    for depth in (300, 900, 5000):
+        value = b"[" * depth + b"]" * depth
+        body = b'{"key":"' + KILN_KEY.encode() + b'","value":' + value + b"}"
+        status, raw = _post_raw(
+            env,
+            "/api/reports/0/units",
+            [JSON_TYPE, ("Content-Length", str(len(body)))],
+            body,
+        )
+        assert status in (400, 422), depth  # never a 500
+        assert "state file" not in json.loads(raw)["error"]
+    assert not _state_file(env).exists()
+    assert "Traceback" not in capfd.readouterr().err
+    assert env.client.get("/api/reports").status_code == 200
+
+
+# ---------------------------------------------------------------- the map pin
+
+
+def _pin(
+    env: Env, i: int, lat: object = 37.88, lon: object = -4.78, **kw: object
+) -> httpx.Response:
+    return env.client.post(f"/api/reports/{i}/pin", json={"lat": lat, "lon": lon}, **kw)  # pyright: ignore[reportArgumentType]
+
+
+def _choose(env: Env, i: int, iaph_id: object, **kw: object) -> httpx.Response:
+    return env.client.post(f"/api/reports/{i}/catalogue", json={"iaph_id": iaph_id}, **kw)  # pyright: ignore[reportArgumentType]
+
+
+def test_a_pin_is_saved_and_comes_back_in_the_detail(env: Env) -> None:
+    response = _pin(env, 0, 37.884321, -4.779012)
+    assert response.status_code == 200
+    assert response.json()["pin"] == {"lat": 37.884321, "lon": -4.779012}
+    assert env.client.get("/api/reports/0").json()["pin"] == {"lat": 37.884321, "lon": -4.779012}
+    assert load_state(_state_file(env)).reports["9/1"].pin == Pin(lat=37.884321, lon=-4.779012)
+    assert env.client.get("/api/reports/1").json()["pin"] is None  # only that report
+    assert "pin" in env.client.get("/api/reports/1").json()["pending"]
+    assert "pin" not in env.client.get("/api/reports/0").json()["pending"]
+
+
+def test_a_later_pin_replaces_the_earlier_one(env: Env) -> None:
+    _pin(env, 0, 37.5, -4.7)
+    _pin(env, 0, 37.6, -4.6)
+    assert load_state(_state_file(env)).reports["9/1"].pin == Pin(lat=37.6, lon=-4.6)
+
+
+def test_a_pin_is_stored_to_six_decimals(env: Env) -> None:
+    _pin(env, 0, 37.88432123456789, -4.77901298765)
+    assert load_state(_state_file(env)).reports["9/1"].pin == Pin(lat=37.884321, lon=-4.779013)
+
+
+BAD_PINS: list[tuple[object, object]] = [
+    (91, -4.7),
+    (-91, -4.7),
+    (37.5, 181),
+    (37.5, -181),
+    ("37.5", "-4.7"),
+    (True, False),
+    (None, None),
+    (37.5, None),
+    (float("nan"), -4.7),
+    (float("inf"), -4.7),
+    (0, 0),  # inside the globe, far outside Andalusia
+    (-4.7, 37.5),  # latitude and longitude swapped
+    (37.5, 4.7),  # a lost minus sign
+    (45.0, -4.7),
+    (343500, 4196000),  # UTM typed into the pin box
+]
+
+
+@pytest.mark.parametrize(("lat", "lon"), BAD_PINS)
+def test_a_pin_out_of_range_or_outside_andalusia_is_422_and_changes_nothing(
+    env: Env, lat: object, lon: object
+) -> None:
+    _pin(env, 0, 37.5, -4.7)
+    before = _state_file(env).read_bytes()
+    response = env.client.post(
+        "/api/reports/0/pin", content=json.dumps({"lat": lat, "lon": lon}).encode(),
+        headers={"Content-Type": "application/json"},
+    )  # fmt: skip
+    assert response.status_code == 422, (lat, lon)
+    assert "error" in response.json()
+    assert _state_file(env).read_bytes() == before
+
+
+def test_a_pin_needs_both_numbers_and_ignores_nothing_else(env: Env) -> None:
+    shapes: list[object] = [{}, {"lat": 37.5}, {"lon": -4.7}, [], "x", 7]
+    for shape in shapes:
+        assert env.client.post("/api/reports/0/pin", json=shape).status_code == 422, shape
+    assert not _state_file(env).exists()
+
+
+def test_the_edges_of_andalusia_are_accepted(env: Env) -> None:
+    for lat, lon in ((35.9, -7.5), (38.8, -1.6), (37.3, -5.9), (36.1, -5.35)):
+        assert _pin(env, 0, lat, lon).status_code == 200, (lat, lon)
+
+
+def test_a_pin_on_an_unknown_report_is_404(env: Env) -> None:
+    assert _pin(env, 9).status_code == 404
+
+
+def test_changing_the_pin_of_a_done_report_reopens_it_and_the_key_follows(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin(env, 0)
+    _choose(env, 0, None)
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    assert "9/1" in json.loads((env.tmp / "key.json").read_text())
+    response = _pin(env, 0, 37.6, -4.6)
+    assert response.json()["done"] is False
+    assert json.loads((env.tmp / "key.json").read_text()) == {}
+    assert load_state(_state_file(env)).reports["9/1"].pin == Pin(lat=37.6, lon=-4.6)
+
+
+def test_the_key_holds_the_pin_as_a_fact_and_the_log_no_value(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin(env, 0, 37.884321, -4.779012)
+    _choose(env, 0, "100")
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    key = json.loads((env.tmp / "key.json").read_text())["9/1"]
+    assert key["location"]["lat"] == 37.884321 and key["location"]["lon"] == -4.779012
+    assert key["catalogue"]["iaph_id"] == "100"
+    log = (env.tmp / "decisions.json").read_text()
+    assert "37.884321" not in log and "-4.779012" not in log
+
+
+def test_a_pin_write_failure_is_generic_and_quiet(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_args: object) -> None:
+        raise OSError(f"{env.tmp}/secret-place")
+
+    monkeypatch.setattr("estratos.keycheck_server.save_state", boom)
+    response = _pin(env, 0)
+    assert response.status_code == 500
+    assert str(env.tmp) not in response.text
+    err = capfd.readouterr().err
+    assert str(env.tmp) not in err and "Traceback" not in err
+
+
+def _interleave_with_a_decision(
+    env: Env, monkeypatch: pytest.MonkeyPatch, path: str, body: dict[str, object]
+) -> None:
+    """A write on `path` and a decision at the same moment: neither may be lost."""
+    real = save_state
+
+    def slow(state_path: Path, state: object) -> None:
+        time.sleep(0.15)
+        real(state_path, state)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr("estratos.keycheck_server.save_state", slow)
+    codes: dict[str, int] = {}
+
+    def write() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            codes["write"] = c.post(path, json=body).status_code
+
+    def decide() -> None:
+        with httpx.Client(base_url=env.base) as c:
+            codes["decide"] = c.post(
+                "/api/reports/0/decisions", json={"key": "municipality", "action": "a"}
+            ).status_code
+
+    threads = [threading.Thread(target=write), threading.Thread(target=decide)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert codes == {"write": 200, "decide": 200}
+
+
+def test_a_pin_cannot_interleave_with_a_decision(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    _interleave_with_a_decision(env, monkeypatch, "/api/reports/0/pin", {"lat": 37.5, "lon": -4.7})
+    saved = load_state(_state_file(env)).reports["9/1"]
+    assert saved.pin == Pin(lat=37.5, lon=-4.7) and "municipality" in saved.decisions
+
+
+def test_a_catalogue_choice_cannot_interleave_with_a_decision(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _interleave_with_a_decision(env, monkeypatch, "/api/reports/0/catalogue", {"iaph_id": "100"})
+    saved = load_state(_state_file(env)).reports["9/1"]
+    assert saved.catalogue == CatalogueChoice(iaph_id="100") and "municipality" in saved.decisions
+
+
+# ---------------------------------------------------------------- parse-position
+
+
+def _parse(env: Env, text: object, **kw: object) -> httpx.Response:
+    return env.client.post("/api/parse-position", json={"text": text}, **kw)  # pyright: ignore[reportArgumentType]
+
+
+def test_parse_position_reads_decimal_degrees_without_a_datum_note(env: Env) -> None:
+    response = _parse(env, "37,88 -4,78")
+    assert response.status_code == 200
+    assert response.json() == {"lat": 37.88, "lon": -4.78, "datum": None}
+
+
+def test_parse_position_converts_utm_and_labels_the_datum(env: Env) -> None:
+    body = _parse(env, "343500 4196000 30").json()
+    assert body["lat"] == pytest.approx(37.898076, abs=1e-5)
+    assert body["lon"] == pytest.approx(-4.779983, abs=1e-5)
+    assert body["datum"] == "ETRS89 assumed"
+
+
+@pytest.mark.parametrize(
+    "text", ["", "hello", "52.5", "37 52 48 -4 46 48", "50000 4196000", "x" * 500]
+)
+def test_parse_position_garbage_is_422_naming_the_formats(env: Env, text: str) -> None:
+    response = _parse(env, text)
+    assert response.status_code == 422
+    assert "decimal degrees" in response.json()["error"] and "UTM" in response.json()["error"]
+    assert text[:20] not in response.json()["error"] or text == ""  # the text is not echoed
+
+
+def test_parse_position_needs_text(env: Env) -> None:
+    shapes: list[object] = [{}, {"text": 5}, {"text": None}, [], "x"]
+    for shape in shapes:
+        assert env.client.post("/api/parse-position", json=shape).status_code == 422, shape
+    assert not _state_file(env).exists()
+
+
+# ---------------------------------------------------------------- catalogue search and choice
+
+
+def test_search_returns_the_catalogue_results_in_the_documented_shape(env: Env) -> None:
+    response = env.client.get("/api/catalogue", params={"q": "villa inventada"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    body = response.json()
+    assert body["available"] is True
+    assert body["items"] == [
+        {
+            "id": "100", "name": "Villa Inventada", "municipality": "Villanueva",
+            "type": "Villa", "url": ITEM_URL.format(id="100"),
+        },
+        {
+            "id": "103", "name": "Villa Inventada Menor", "municipality": "Pueblo Nuevo",
+            "type": "Villa", "url": ITEM_URL.format(id="103"),
+        },
+    ]  # fmt: skip
+
+
+def test_search_filters_by_municipality_and_passes_accents_through(env: Env) -> None:
+    body = env.client.get("/api/catalogue", params={"q": "VILLA", "municipality": "pueblo nuevo"})
+    assert [i["id"] for i in body.json()["items"]] == ["103"]
+    accented = env.client.get(
+        "/api/catalogue", params={"q": "Cortijo", "municipality": "Pueblo Nuévo"}
+    )
+    assert [i["id"] for i in accented.json()["items"]] == ["102"]
+    assert env.server.catalogue.searches[-1] == ("Cortijo", "Pueblo Nuévo")  # type: ignore[attr-defined]
+
+
+def test_search_with_nothing_to_search_is_empty_without_asking_the_catalogue(env: Env) -> None:
+    for query in ("", "q=", "q=%20%20", "municipality=Villanueva"):
+        body = env.client.get(f"/api/catalogue?{query}").json()
+        assert body == {"available": True, "items": []}, query
+    assert isinstance(env.server.catalogue, FakeCatalogue) and env.server.catalogue.searches == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "q=" + "a" * 201,
+        "q=a&municipality=" + "b" * 101,
+        "q=a&q=b",
+        "q=a%00b",
+        "q=a&municipality=a&municipality=b",
+    ],
+)
+def test_search_validates_and_bounds_its_query(env: Env, query: str) -> None:
+    response = env.client.get(f"/api/catalogue?{query}")
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/json"
+    assert "error" in response.json()
+
+
+def test_search_is_capped(env: Env) -> None:
+    assert isinstance(env.server.catalogue, FakeCatalogue)
+    env.server.catalogue.items = [_item(str(n), f"Villa {n}", "Villanueva") for n in range(200)]
+    assert len(env.client.get("/api/catalogue", params={"q": "villa"}).json()["items"]) == 20
+
+
+def test_search_has_the_usual_headers_and_host_check(env: Env) -> None:
+    response = env.client.get("/api/catalogue", params={"q": "villa"})
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+    assert (
+        env.client.get("/api/catalogue?q=villa", headers={"Host": "evil.example"}).status_code
+        == 403
+    )
+
+
+def test_search_says_when_the_catalogue_was_never_synced(bare: Env) -> None:
+    response = bare.client.get("/api/catalogue", params={"q": "villa"})
+    assert response.status_code == 200
+    assert response.json() == {"available": False, "items": []}
+
+
+def test_choosing_in_a_never_synced_catalogue_is_422_but_no_item_is_fine(bare: Env) -> None:
+    assert _choose(bare, 0, "100").status_code == 422
+    assert _choose(bare, 0, None).status_code == 200
+
+
+def test_a_synced_local_copy_is_searched_by_default(tmp_path: Path) -> None:
+    from estratos.store import IaphRow
+
+    db, split, drafts = _build_inputs(tmp_path)
+    store = Store(db)
+    row = IaphRow(
+        id="555", name="Casa Inventada", name_key=fold("Casa Inventada"), code=None,
+        province=PROVINCE, municipality="Villanueva", municipality_key="villanueva", type="Casa",
+    )  # fmt: skip
+    store.replace_iaph([row])
+    store.close()
+    server = make_server(
+        db=db, drafts=drafts, split=split, state=tmp_path / "s.json",
+        full_check=tmp_path / "f.json", key_out=tmp_path / "k.json",
+        log_out=tmp_path / "l.json", port=0,
+    )  # fmt: skip
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+    thread.start()
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{server.port}") as client:
+            body = client.get("/api/catalogue", params={"q": "casa", "municipality": "Villanueva"})
+            assert body.json()["available"] is True
+            assert [i["id"] for i in body.json()["items"]] == ["555"]
+            assert (
+                client.post("/api/reports/0/catalogue", json={"iaph_id": "555"}).status_code == 200
+            )
+            assert (
+                client.post("/api/reports/0/catalogue", json={"iaph_id": "556"}).status_code == 422
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_a_known_catalogue_id_is_saved(env: Env) -> None:
+    response = _choose(env, 0, "101")
+    assert response.status_code == 200
+    assert response.json()["catalogue"] == {"iaph_id": "101"}
+    assert load_state(_state_file(env)).reports["9/1"].catalogue == CatalogueChoice(iaph_id="101")
+    assert "catalogue" not in env.client.get("/api/reports/0").json()["pending"]
+
+
+def test_the_detail_carries_the_chosen_item_for_the_page(env: Env) -> None:
+    assert env.client.get("/api/reports/0").json()["catalogue_item"] is None
+    _choose(env, 0, "102")
+    item = env.client.get("/api/reports/0").json()["catalogue_item"]
+    assert item == {
+        "id": "102", "name": "Cortijo Ficticio", "municipality": "Pueblo Nuevo",
+        "type": "Cortijo", "url": ITEM_URL.format(id="102"),
+    }  # fmt: skip
+
+
+def test_an_unknown_catalogue_id_is_422_and_changes_nothing(env: Env) -> None:
+    _choose(env, 0, "100")
+    before = _state_file(env).read_bytes()
+    for bad in ("999", "", " ", "100 ", "x" * 500, 100, True, ["100"], {"a": 1}):
+        response = _choose(env, 0, bad)
+        assert response.status_code == 422, bad
+        assert "error" in response.json()
+    assert env.client.post("/api/reports/0/catalogue", json={}).status_code == 422
+    assert env.client.post("/api/reports/0/catalogue", json=[]).status_code == 422
+    assert _state_file(env).read_bytes() == before
+
+
+def test_null_means_confirmed_no_catalogue_item(env: Env) -> None:
+    response = _choose(env, 0, None)
+    assert response.status_code == 200
+    assert response.json()["catalogue"] == {"iaph_id": None}
+    assert load_state(_state_file(env)).reports["9/1"].catalogue == CatalogueChoice(iaph_id=None)
+    assert "catalogue" not in response.json()["pending"]
+    _choose(env, 0, "100")
+    assert _choose(env, 0, None).json()["catalogue"] == {"iaph_id": None}
+
+
+def test_a_catalogue_choice_on_an_unknown_report_is_404(env: Env) -> None:
+    assert _choose(env, 9, None).status_code == 404
+
+
+def test_changing_the_catalogue_of_a_done_report_reopens_it_and_the_key_follows(env: Env) -> None:
+    _resolve_all(env, 0)
+    _pin(env, 0)
+    _choose(env, 0, None)
+    assert env.client.post("/api/reports/0/done", json={}).status_code == 200
+    response = _choose(env, 0, "100")
+    assert response.json()["done"] is False
+    assert json.loads((env.tmp / "key.json").read_text()) == {}
+
+
+def test_the_catalogue_check_happens_inside_the_server_not_the_page(env: Env) -> None:
+    assert isinstance(env.server.catalogue, FakeCatalogue)
+    env.server.catalogue.items = []
+    assert _choose(env, 0, "100").status_code == 422
+
+
+# ---------------------------------------------------------------- hints from the drafts
+
+
+def test_the_detail_lists_what_the_drafts_print_for_the_map_and_the_catalogue(env: Env) -> None:
+    hints = env.client.get("/api/reports/0").json()["hints"]
+    assert hints["printed_coordinates"] == ["37 30 N"]
+    assert hints["address"] == ["Calle Inventada 1"]
+    assert hints["site_names"] == ["Nombre Secreto"]
+    assert hints["municipality"] == ["Valor Secreto A", "Valor Secreto B"]
+    assert hints["iaph_url"] == ["https://example.invalid/x"]
+
+
+# ---------------------------------------------------------------- guards on the new routes
+
+NEW_ROUTES = ["/api/reports/0/pin", "/api/reports/0/catalogue", "/api/parse-position"]
+
+
+def _new_body(path: str) -> dict[str, object]:
+    if path.endswith("pin"):
+        return {"lat": 37.5, "lon": -4.7}
+    return {"iaph_id": "100"} if path.endswith("catalogue") else {"text": "37.5 -4.7"}
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_refuse_a_foreign_host(env: Env, path: str) -> None:
+    for host in ("evil.example", f"evil.example:{env.port}", "127.0.0.1"):
+        assert (
+            env.client.post(path, json=_new_body(path), headers={"Host": host}).status_code == 403
+        )
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_need_json(env: Env, path: str) -> None:
+    body = json.dumps(_new_body(path)).encode()
+    for content_type in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
+        response = env.client.post(path, content=body, headers={"Content-Type": content_type})
+        assert response.status_code == 415, content_type
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_refuse_a_foreign_origin(env: Env, path: str) -> None:
+    for origin in ("http://evil.example", f"http://evil.example:{env.port}", "null"):
+        response = env.client.post(path, json=_new_body(path), headers={"Origin": origin})
+        assert response.status_code == 403, origin
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_accept_own_origin_and_no_origin(env: Env, path: str) -> None:
+    for origin in (f"http://127.0.0.1:{env.port}", f"http://localhost:{env.port}"):
+        assert (
+            env.client.post(path, json=_new_body(path), headers={"Origin": origin}).status_code
+            == 200
+        )
+    assert env.client.post(path, json=_new_body(path)).status_code == 200
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_answer_bad_bodies_with_json_4xx(env: Env, path: str) -> None:
+    for body in (b"null", b"", b"[]", b"7", b"{", b'"x"'):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, path, lines, body)
+        assert status in (400, 422), body
+        assert "error" in json.loads(raw)
+    status, raw = _post_raw(env, path, [JSON_TYPE], b"")
+    assert status == 411 and "error" in json.loads(raw)
+    status, raw = _post_raw(env, path, [JSON_TYPE, ("Transfer-Encoding", "chunked")], b"0\r\n\r\n")
+    assert status == 411 and "error" in json.loads(raw)
+    big = env.client.post(
+        path, content=b" " * 300_000, headers={"Content-Type": "application/json"}
+    )
+    assert big.status_code == 413
+    assert not _state_file(env).exists()
+
+
+@pytest.mark.parametrize("path", NEW_ROUTES)
+def test_new_routes_treat_a_deeply_nested_body_as_a_client_error(
+    env: Env, path: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    for body in (b"[" * 20000, b'{"lat":' + b"[" * 900 + b"]" * 900 + b"}"):
+        lines = [JSON_TYPE, ("Content-Length", str(len(body)))]
+        status, raw = _post_raw(env, path, lines, body)
+        assert status in (400, 422), len(body)
+        assert "state file" not in json.loads(raw)["error"]
+    assert not _state_file(env).exists()
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_get_on_the_new_write_routes_is_404(env: Env) -> None:
+    for path in ("/api/reports/0/pin", "/api/reports/0/catalogue", "/api/parse-position"):
+        assert env.client.get(path).status_code == 404
+
+
+def test_post_on_the_search_route_stays_405(env: Env) -> None:
+    assert env.client.post("/api/catalogue", json={}).status_code == 405
+
+
+# ---------------------------------------------------------------- leaflet and the page headers
+
+VENDOR = "vendor/leaflet"
+LEAFLET_FILES = [
+    "leaflet.js",
+    "leaflet.css",
+    "images/layers-2x.png",
+    "images/layers.png",
+    "images/marker-icon-2x.png",
+    "images/marker-icon.png",
+    "images/marker-shadow.png",
+]
+CONTENT_TYPES = {
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".png": "image/png",
+}
+
+
+@pytest.mark.parametrize("name", LEAFLET_FILES)
+def test_leaflet_assets_are_served_with_the_right_content_type(env: Env, name: str) -> None:
+    response = env.client.get(f"/{VENDOR}/{name}")
+    assert response.status_code == 200
+    expected = CONTENT_TYPES[Path(name).suffix]
+    assert response.headers["content-type"].startswith(expected)
+    packaged = resources.files("estratos") / "keycheck_static" / "vendor" / "leaflet"
+    for part in name.split("/"):
+        packaged = packaged / part
+    assert response.content == packaged.read_bytes() and response.content
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_the_map_script_is_served(env: Env) -> None:
+    response = env.client.get("/map.js")
+    assert response.status_code == 200 and response.headers["content-type"].startswith(
+        "text/javascript"
+    )
+    assert response.content == _asset("map.js").encode()
+
+
+def test_the_allowlist_is_exactly_the_page_the_scripts_and_leaflet() -> None:
+    assert set(STATIC_FILES) == {
+        "/", "/app.js", "/app.css", "/map.js", *(f"/{VENDOR}/{n}" for n in LEAFLET_FILES),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/{VENDOR}/LICENSE",
+        f"/{VENDOR}/NOTICE.md",
+        f"/{VENDOR}/leaflet-src.js",
+        f"/{VENDOR}/leaflet.js.map",
+        f"/{VENDOR}/images/../leaflet.js",
+        f"/{VENDOR}/images/%2e%2e/leaflet.js",
+        f"/{VENDOR}/images/",
+        f"/{VENDOR}/images/other.png",
+        "/vendor/leaflet/",
+        "/vendor/",
+        "/vendor/other/leaflet.js",
+        "/vendor/leaflet/../../app.py",
+        "/keycheck_static/vendor/leaflet/leaflet.js",
+    ],
+)
+def test_no_other_vendored_path_is_served(env: Env, path: str) -> None:
+    status, _ = raw_get(env, path)
+    assert status == 404
+
+
+def test_the_vendored_files_match_the_hashes_recorded_beside_them() -> None:
+    import hashlib
+    import re
+
+    root = resources.files("estratos") / "keycheck_static" / "vendor" / "leaflet"
+    notice = (root / "NOTICE.md").read_text()
+    rows = re.findall(r"^\| `([^`]+)` \| `([0-9a-f]{64})` \|$", notice, re.MULTILINE)
+    recorded = {name: digest for name, digest in rows}
+    assert set(LEAFLET_FILES) | {"LICENSE"} == set(recorded)
+    assert "1.9.4" in notice
+    for name, digest in recorded.items():
+        path = root
+        for part in name.split("/"):
+            path = path / part
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
+
+
+def test_the_page_may_load_tiles_from_openstreetmap_and_nothing_else_remote(env: Env) -> None:
+    csp = env.client.get("/").headers["content-security-policy"]
+    directives = {d.split()[0]: d.split()[1:] for d in csp.split("; ") if d}
+    assert directives["img-src"] == ["'self'", "https://tile.openstreetmap.org"]
+    assert directives["default-src"] == ["'self'"]
+    assert "connect-src" not in directives and "script-src" not in directives
+    remote = [t for tokens in directives.values() for t in tokens if "://" in t]
+    assert remote == ["https://tile.openstreetmap.org"]
+
+
+def test_the_page_sends_no_path_or_query_to_the_tile_host(env: Env) -> None:
+    assert env.client.get("/").headers["referrer-policy"] == "origin"
+
+
+def test_remote_hosts_in_the_page_files_are_the_two_known_ones() -> None:
+    for name in ("app.js", "index.html", "app.css"):
+        text = _asset(name)
+        assert "http://" not in text and "https://" not in text, name
+    js = _asset("map.js")
+    assert "http://" not in js
+    hosts = {h for h in __import__("re").findall(r"https://([a-z.]+)/", js)}
+    assert hosts == {"tile.openstreetmap.org", "guiadigital.iaph.es", "www.openstreetmap.org"}
+    assert "innerHTML" not in js and "outerHTML" not in js and "eval(" not in js

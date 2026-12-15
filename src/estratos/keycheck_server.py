@@ -1,8 +1,10 @@
 """The key-check server: a local page over the checking session rules.
 
-Reading is open to the page; writing is three routes (a decision, a unit the drafts both
-missed, a report done), each behind
+Reading is open to the page; writing is five routes (a decision, a unit the drafts both
+missed, a map pin, a catalogue choice, a report done), each behind
 the Host, Content-Type and Origin checks, and each one read-modify-write under one lock.
+`/api/parse-position` only reads a typed position and `/api/catalogue` searches the local
+copy of the heritage catalogue; neither writes.
 It binds to 127.0.0.1 only, refuses any Host that is not itself, serves a fixed list of
 static files, and serves a PDF only from the list the database gave for a split handle.
 No path is ever built from a request. It decides nothing: it calls `keycheck`.
@@ -14,19 +16,23 @@ import re
 import sqlite3
 import sys
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
+from estratos.coords import DATUM_NOTE, FORMATS, read_position
+from estratos.iaph import HeritageCatalogue, IaphCatalogue, IaphItem
 from estratos.keycheck import (
     FULL_CHECK_SEED,
     Action,
+    CatalogueChoice,
     CheckState,
     DecisionError,
     KeyCheckError,
@@ -42,10 +48,12 @@ from estratos.keycheck import (
     load_state,
     mark_done,
     pending,
+    place_pin,
     progress,
     record_decision,
     remove_unit,
     save_state,
+    set_catalogue,
     shared_error_stats,
     with_hand_marker,
     write_outputs,
@@ -57,27 +65,100 @@ from estratos.store import Store
 HOST = "127.0.0.1"
 
 # url path -> (resource name in estratos/keycheck_static, content type). Nothing else is served.
+_JS = "text/javascript; charset=utf-8"
+_LEAFLET = "vendor/leaflet"
 STATIC_FILES: dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/app.js": ("app.js", _JS),
+    "/map.js": ("map.js", _JS),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    # Leaflet 1.9.4, vendored: only the files its page needs, never the licence or the notice.
+    f"/{_LEAFLET}/leaflet.js": (f"{_LEAFLET}/leaflet.js", _JS),
+    f"/{_LEAFLET}/leaflet.css": (f"{_LEAFLET}/leaflet.css", "text/css; charset=utf-8"),
+    **{
+        f"/{_LEAFLET}/images/{png}": (f"{_LEAFLET}/images/{png}", "image/png")
+        for png in (
+            "layers-2x.png",
+            "layers.png",
+            "marker-icon-2x.png",
+            "marker-icon.png",
+            "marker-shadow.png",
+        )
+    },
 }
 
 _PDF = re.compile(r"/pdf/([0-9]{1,6})/([0-9]{1,6})")
 _REPORT = re.compile(r"/api/reports/([0-9]{1,6})")
-_WRITE = re.compile(r"/api/reports/([0-9]{1,6})/(decisions|done|units)")
+_WRITE = re.compile(r"/api/reports/([0-9]{1,6})/(decisions|done|units|pin|catalogue)")
 MAX_BODY = 64 * 1024
+MAX_QUERY = 200  # characters of a catalogue search or a typed position
+MAX_TOWN = 100
+MAX_ID = 64
+SEARCH_LIMIT = 20
+
 _ACTIONS: frozenset[str] = frozenset({"a", "b", "edit", "drop", "confirm", "clear", "remove"})
 _FAILED = "the request failed: the state file or a report could not be read or written"
 
+# The only remote thing the page may load: map tiles. The tile URL holds the tile coordinates
+# and nothing else, and the page sends the origin only as Referer (no path, no query).
+_TILES = "https://tile.openstreetmap.org"
 _PAGE_CSP = (
-    "default-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; "
-    "form-action 'none'; frame-ancestors 'self'"
+    f"default-src 'self'; img-src 'self' {_TILES}; frame-src 'self'; object-src 'none'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
 
 
 class ServerSetupError(KeyCheckError):
     """An input the server needs is missing or unusable."""
+
+
+class NoCatalogue:
+    """The stand-in when the local copy of the catalogue was never synced: nothing is found."""
+
+    def search(
+        self, name: str, municipality: str | None = None, *, limit: int = 50
+    ) -> list[IaphItem]:
+        return []
+
+    def get(self, item_id: str) -> IaphItem | None:
+        return None
+
+
+class _LocalCatalogue:
+    """The synced local copy; one short-lived connection per call (the server is threaded)."""
+
+    def __init__(self, db: Path) -> None:
+        self._db = db
+
+    def search(
+        self, name: str, municipality: str | None = None, *, limit: int = 50
+    ) -> list[IaphItem]:
+        store = Store(self._db)
+        try:
+            return IaphCatalogue(store).search(name, municipality, limit=limit)
+        finally:
+            store.close()
+
+    def get(self, item_id: str) -> IaphItem | None:
+        store = Store(self._db)
+        try:
+            return IaphCatalogue(store).get(item_id)
+        finally:
+            store.close()
+
+
+def _default_catalogue(db: Path) -> HeritageCatalogue:
+    try:
+        store = Store(db)
+    except sqlite3.Error as exc:
+        raise ServerSetupError("the database cannot be opened") from exc
+    try:
+        synced = store.iaph_synced_items() is not None
+    except sqlite3.Error as exc:
+        raise ServerSetupError("the database cannot be read") from exc
+    finally:
+        store.close()
+    return _LocalCatalogue(db) if synced else NoCatalogue()
 
 
 class _Refused(Exception):
@@ -135,9 +216,10 @@ class KeyCheckServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, port: int, source: _Source) -> None:
+    def __init__(self, port: int, source: _Source, catalogue: HeritageCatalogue) -> None:
         super().__init__((HOST, port), _Handler)
         self.source = source
+        self.catalogue = catalogue
         self.write_lock = threading.Lock()  # one read-modify-write of the state at a time
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -191,8 +273,12 @@ def make_server(
     key_out: Path,
     log_out: Path,
     port: int,
+    catalogue: HeritageCatalogue | None = None,
 ) -> KeyCheckServer:
     """Check the inputs, store the full-check list if it is absent, and bind the server.
+
+    `catalogue` is the heritage catalogue to search; by default the local copy in `db`, or
+    `NoCatalogue` when that was never synced.
 
     The only file this writes is `full_check` (the kept full-check draw), and only when absent.
     """
@@ -211,7 +297,7 @@ def make_server(
     source = _Source(reports, dev, _local_pdfs(db, province), state, key_out, log_out)
     if state.exists():  # a crash between saving the state and writing the outputs
         _reconcile_outputs(reports, state, key_out, log_out)
-    return KeyCheckServer(port, source)
+    return KeyCheckServer(port, source, _default_catalogue(db) if catalogue is None else catalogue)
 
 
 def _files(source: _Source, report: KeyReport) -> list[dict[str, JsonValue]]:
@@ -247,7 +333,46 @@ def _stats(source: _Source, state: CheckState) -> dict[str, JsonValue]:
     return {**stats, "progress": progress(source.reports, state).model_dump(mode="json")}
 
 
-def _detail(source: _Source, index: int, state: CheckState) -> dict[str, JsonValue]:
+def _chosen_item(catalogue: HeritageCatalogue, rs: ReportState) -> dict[str, JsonValue] | None:
+    if rs.catalogue is None or rs.catalogue.iaph_id is None:
+        return None
+    item = catalogue.get(rs.catalogue.iaph_id)
+    return None if item is None else _item_json(item)
+
+
+def _item_json(item: IaphItem) -> dict[str, JsonValue]:
+    return {
+        "id": item.id,
+        "name": item.name,
+        "municipality": item.municipality,
+        "type": item.type,
+        "url": item.url,
+    }
+
+
+def _unique(values: Iterable[str]) -> list[JsonValue]:
+    return list(dict.fromkeys(values))
+
+
+def _hints(report: KeyReport) -> dict[str, JsonValue]:
+    """What the two drafts print that helps place the pin and search the catalogue."""
+    drafts = (report.a, report.b)
+    return {
+        "site_names": _unique(s.value for d in drafts for s in d.site_names),
+        "municipality": _unique(d.municipality.value for d in drafts),
+        "printed_coordinates": _unique(
+            d.location.printed_coordinates.value for d in drafts if d.location.printed_coordinates
+        ),
+        "address": _unique(d.location.address.value for d in drafts if d.location.address),
+        "iaph_url": _unique(
+            d.catalogue.iaph_url.value for d in drafts if d.catalogue and d.catalogue.iaph_url
+        ),
+    }
+
+
+def _detail(
+    source: _Source, catalogue: HeritageCatalogue, index: int, state: CheckState
+) -> dict[str, JsonValue]:
     report = source.reports[index]
     rs = state.reports.get(report.handle, ReportState())
     return {
@@ -259,6 +384,8 @@ def _detail(source: _Source, index: int, state: CheckState) -> dict[str, JsonVal
         "decisions": {k: d.model_dump(mode="json") for k, d in rs.decisions.items()},
         "pin": None if rs.pin is None else rs.pin.model_dump(mode="json"),
         "catalogue": None if rs.catalogue is None else rs.catalogue.model_dump(mode="json"),
+        "catalogue_item": _chosen_item(catalogue, rs),
+        "hints": _hints(report),
         "pending": cast(JsonValue, pending(report, rs)),
         "units_left": len([k for k in pending(report, rs) if k not in _NOT_UNITS]),
         "labels": _labels(),
@@ -329,11 +456,18 @@ class _Handler(BaseHTTPRequestHandler):
             state = load_state(source.state_path)
             self._json([_summary(source, i, state) for i in range(len(source.reports))])
             return
+        if path == "/api/catalogue":
+            self._search(urlsplit(self.path).query)
+            return
         if path == "/api/stats":
             self._json(_stats(source, load_state(source.state_path)))
             return
         if (m := _REPORT.fullmatch(path)) and int(m.group(1)) < len(source.reports):
-            self._json(_detail(source, int(m.group(1)), load_state(source.state_path)))
+            self._json(
+                _detail(
+                    source, self.server.catalogue, int(m.group(1)), load_state(source.state_path)
+                )
+            )
             return
         if m := _PDF.fullmatch(path):
             self._pdf(int(m.group(1)), int(m.group(2)))
@@ -351,22 +485,30 @@ class _Handler(BaseHTTPRequestHandler):
         if origin is not None and origin not in {f"http://{h}" for h in self._own_hosts()}:
             self._fail(HTTPStatus.FORBIDDEN)
             return
-        match = _WRITE.fullmatch(urlsplit(self.path).path)
-        if match is None:
+        path = urlsplit(self.path).path
+        match = _WRITE.fullmatch(path)
+        if match is None and path != "/api/parse-position":
             self._reply(
                 HTTPStatus.METHOD_NOT_ALLOWED, b"Method Not Allowed", "text/plain", {"Allow": "GET"}
             )
             return
-        index = int(match.group(1))
+        index = -1 if match is None else int(match.group(1))
         if index >= len(self.server.source.reports):
             self._fail(HTTPStatus.NOT_FOUND)
             return
         try:
             body = self._body()
-            if match.group(2) == "decisions":
+            what = "parse" if match is None else match.group(2)
+            if what == "parse":
+                self._parse(body)
+            elif what == "decisions":
                 self._decide(index, body)
-            elif match.group(2) == "units":
+            elif what == "units":
                 self._add_unit(index, body)
+            elif what == "pin":
+                self._pin(index, body)
+            elif what == "catalogue":
+                self._choose_catalogue(index, body)
             else:
                 self._done(index)
         except _Refused as refused:
@@ -427,7 +569,7 @@ class _Handler(BaseHTTPRequestHandler):
             save_state(source.state_path, state)
             if was_done:  # the report is open again: the key must not keep it
                 write_outputs(source.reports, state, source.key_out, source.log_out)
-            detail = _detail(source, index, state)
+            detail = _detail(source, self.server.catalogue, index, state)
         self._json(detail)
 
     def _add_unit(self, index: int, body: JsonValue) -> None:
@@ -442,15 +584,107 @@ class _Handler(BaseHTTPRequestHandler):
             state = load_state(source.state_path)
             was_done = state.reports.get(report.handle, ReportState()).done
             try:
-                add_unit(state, report, NewUnit(key=key, value=with_hand_marker(body["value"])))
+                unit = NewUnit(key=key, value=with_hand_marker(body["value"]))
+                add_unit(state, report, unit)
+            except ValidationError:  # a value nested too deeply to be JSON the model accepts
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the unit value is not valid JSON")
+                return
             except (DecisionError, AssembleError) as exc:
                 self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
                 return
             save_state(source.state_path, state)
             if was_done:  # the report is open again: the key must not keep it
                 write_outputs(source.reports, state, source.key_out, source.log_out)
-            detail = _detail(source, index, state)
+            detail = _detail(source, self.server.catalogue, index, state)
         self._json(detail)
+
+    def _pin(self, index: int, body: JsonValue) -> None:
+        """The checker's pin; every rule (numbers, the Andalusian box) is `place_pin`'s."""
+        source = self.server.source
+        report = source.reports[index]
+        if not isinstance(body, dict) or "lat" not in body or "lon" not in body:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the request needs a lat and a lon")
+            return
+        with self.server.write_lock:
+            state = load_state(source.state_path)
+            was_done = state.reports.get(report.handle, ReportState()).done
+            try:
+                place_pin(state, report.handle, body["lat"], body["lon"])
+            except DecisionError as exc:
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
+                return
+            save_state(source.state_path, state)
+            if was_done:  # the report is open again: the key must not keep it
+                write_outputs(source.reports, state, source.key_out, source.log_out)
+            detail = _detail(source, self.server.catalogue, index, state)
+        self._json(detail)
+
+    def _choose_catalogue(self, index: int, body: JsonValue) -> None:
+        """Link the report to an item that exists in the catalogue, or confirm there is none."""
+        source = self.server.source
+        report = source.reports[index]
+        if not isinstance(body, dict) or "iaph_id" not in body:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the request needs an iaph_id (or null)")
+            return
+        chosen = body["iaph_id"]
+        if chosen is not None:
+            valid = isinstance(chosen, str) and chosen == chosen.strip()
+            if not isinstance(chosen, str) or not valid or not 0 < len(chosen) <= MAX_ID:
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the iaph_id is not a valid id")
+                return
+            if self.server.catalogue.get(chosen) is None:
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the catalogue has no such item")
+                return
+        with self.server.write_lock:
+            state = load_state(source.state_path)
+            was_done = state.reports.get(report.handle, ReportState()).done
+            set_catalogue(state, report.handle, CatalogueChoice(iaph_id=chosen))
+            save_state(source.state_path, state)
+            if was_done:  # the report is open again: the key must not keep it
+                write_outputs(source.reports, state, source.key_out, source.log_out)
+            detail = _detail(source, self.server.catalogue, index, state)
+        self._json(detail)
+
+    def _parse(self, body: JsonValue) -> None:
+        """Turn typed text into a position; nothing is saved."""
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "the request needs some text")
+            return
+        if len(text) > MAX_QUERY:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, f"cannot read a position; {FORMATS}")
+            return
+        try:
+            position = read_position(text)
+        except ValueError as exc:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, str(exc))
+            return
+        self._json(
+            {
+                "lat": position.lat,
+                "lon": position.lon,
+                "datum": DATUM_NOTE if position.from_utm else None,
+            }
+        )
+
+    def _search(self, query: str) -> None:
+        """Search the catalogue by name and municipality; the query is bounded and validated."""
+        params = parse_qs(query, keep_blank_values=True)
+        values: dict[str, str] = {}
+        for name, limit in (("q", MAX_QUERY), ("municipality", MAX_TOWN)):
+            given = params.get(name, [""])
+            text = given[0]
+            if len(given) > 1 or len(text) > limit or any(ord(c) < 32 for c in text):
+                self._error(HTTPStatus.UNPROCESSABLE_ENTITY, f"the {name} is not valid")
+                return
+            values[name] = text.strip()
+        catalogue = self.server.catalogue
+        available = not isinstance(catalogue, NoCatalogue)
+        items: list[IaphItem] = []
+        if available and values["q"]:
+            town = values["municipality"] or None
+            items = catalogue.search(values["q"], town, limit=SEARCH_LIMIT)[:SEARCH_LIMIT]
+        self._json({"available": available, "items": [_item_json(i) for i in items]})
 
     def _done(self, index: int) -> None:
         source = self.server.source
@@ -472,12 +706,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             save_state(source.state_path, state)
             write_outputs(source.reports, state, source.key_out, source.log_out)
-            detail = _detail(source, index, state)
+            detail = _detail(source, self.server.catalogue, index, state)
         self._json(detail)
 
     def _static(self, name: str, content_type: str) -> None:
-        body = (resources.files("estratos") / "keycheck_static" / name).read_bytes()
-        extra = {"Content-Security-Policy": _PAGE_CSP} if name == "index.html" else None
+        packaged = resources.files("estratos") / "keycheck_static"
+        body = packaged.joinpath(*name.split("/")).read_bytes()
+        extra = (
+            {"Content-Security-Policy": _PAGE_CSP, "Referrer-Policy": "origin"}
+            if name == "index.html"
+            else None
+        )
         self._reply(HTTPStatus.OK, body, content_type, extra)
 
     def _pdf(self, index: int, n: int) -> None:
