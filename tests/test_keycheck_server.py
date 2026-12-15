@@ -603,7 +603,8 @@ def test_invalid_edit_is_422_and_the_file_is_unchanged(env: Env) -> None:
 
 
 def test_bad_requests_are_4xx_and_leave_the_state_alone(env: Env) -> None:
-    for body in ([], {"key": 1, "action": "a"}, {"key": "municipality"}, {"action": "a"}):
+    bodies: list[object] = [[], {"key": 1, "action": "a"}, {"key": "municipality"}, {"action": "a"}]
+    for body in bodies:
         assert env.client.post("/api/reports/0/decisions", json=body).status_code == 422
     raw = env.client.post(
         "/api/reports/0/decisions", content=b"{", headers={"Content-Type": "application/json"}
@@ -712,7 +713,9 @@ def test_stats_after_one_shared_error(env: Env) -> None:
 
 def test_units_left_counts_units_only(env: Env) -> None:
     detail = env.client.get("/api/reports/0").json()
-    assert detail["units_left"] == len([k for k in detail["pending"] if k not in ("pin", "catalogue")])
+    assert detail["units_left"] == len(
+        [k for k in detail["pending"] if k not in ("pin", "catalogue")]
+    )
     after = _decide(env, 0, "municipality", "a").json()
     assert after["units_left"] == detail["units_left"] - 1
 
@@ -799,7 +802,10 @@ def test_concurrent_writes_are_not_lost(env: Env, monkeypatch: pytest.MonkeyPatc
     for t in threads:
         t.join()
     assert results == {"municipality": 200, "cause": 200}
-    assert sorted(load_state(_state_file(env)).reports["9/1"].decisions) == ["cause", "municipality"]
+    assert sorted(load_state(_state_file(env)).reports["9/1"].decisions) == [
+        "cause",
+        "municipality",
+    ]
 
 
 # ---------------------------------------------------------------- errors
